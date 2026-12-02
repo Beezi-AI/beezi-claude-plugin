@@ -64,7 +64,7 @@ What it sends, per session and per repository/branch the session touched:
 - **Plugin diagnostics, only if you turn them on** with `/beezi:telemetry` — see
   [Plugin diagnostics](#plugin-diagnostics-beezitelemetry). They are off by default.
 
-**Anonymized workspaces.** Each workspace chooses which kinds of names it hides. For each kind it
+**De-identified data.** Each workspace chooses which kinds of names it hides. For each kind it
 hides, everything sent to that workspace carries made-up names, such as `anon:repo:…`; the kinds it
 does not hide are sent as they are:
 
@@ -80,7 +80,7 @@ A made-up name is worked out on this machine from a key the workspace gives it, 
 branch always gets the same one, and the real name is not sent once the workspace's setting is
 known. The first check at `/beezi:login` happens before that, so it still carries the hostname. A
 session report waiting on this machine keeps every kind that was hidden when it was recorded, even if the
-workspace later turns one off. The session banner says which workspaces are anonymized, and `/beezi:settings account`
+workspace later turns one off. The session banner says which workspaces receive de-identified data, and `/beezi:settings account`
 shows the name this machine appears as when the workspace hides computer names.
 
 What it never sends: your prompts and Claude's replies, file contents, code, diffs, file paths,

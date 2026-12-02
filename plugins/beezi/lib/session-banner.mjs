@@ -117,8 +117,8 @@ function workspacesOf(rows) {
 function anonymizedLines(rows) {
   const workspaces = workspacesOf(rows);
   const anonymized = workspaces.filter((w) => w.anonymized);
-  if (workspaces.length === 1) return anonymized.length === 1 ? ['Beezi: this workspace is anonymized.'] : [];
-  return anonymized.map((w) => `Beezi: sessions sent to ${w.name} are anonymized.`);
+  if (workspaces.length === 1) return anonymized.length === 1 ? ['Beezi: this workspace receives de-identified data.'] : [];
+  return anonymized.map((w) => `Beezi: sessions sent to ${w.name} are de-identified.`);
 }
 
 export function buildBanner({ sessions, state = null, place = null, trackingByKey = new Map(), asking = false, unconnected = new Set() }) {

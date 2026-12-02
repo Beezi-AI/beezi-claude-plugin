@@ -1,5 +1,10 @@
 # Beezi plugin release notes
 
+## 0.46.10 (2026-11-26) — "De-identified data" wording
+
+### Improved
+- **Clearer privacy wording** — the session banner and the Beezi card now say a workspace receives de-identified data, matching the portal's Settings → Privacy. Nothing about what is sent changes.
+
 ## 0.46.8 (2026-11-20) — No console windows on Windows
 
 ### Fixed
@@ -45,7 +50,7 @@
 ## 0.46.2 (2026-11-18) — Startup card and upload progress
 
 ### New
-- **A Beezi card above the prompt** — when a session starts, the terminal and the Claude desktop app show a card with your account and where this folder's sessions go, with a dot for its state: green tracked, amber no rule yet or analytics off, gray not sent. It notes when the workspace is anonymized. After your first prompt it shrinks to one line; `details` brings it back.
+- **A Beezi card above the prompt** — when a session starts, the terminal and the Claude desktop app show a card with your account and where this folder's sessions go, with a dot for its state: green tracked, amber no rule yet or analytics off, gray not sent. It notes when the workspace receives de-identified data. After your first prompt it shrinks to one line; `details` brings it back.
 - **Change where a folder goes from the card** — `Change where this goes` lists the choices `/beezi:settings rules` offers, each saying what it does, and saves one with a key press. `/beezi:settings undo` takes it back. A folder with no rule yet shows `Choose where this goes`.
 - **Where it shows** — on a Claude Code version with plugin modules, in the terminal and the desktop app. Older versions and the VS Code extension keep the text line at session start.
 - **Upload progress in setup** — terminal setup and the one-line installers show a bar that fills in place while your past sessions upload, `Uploading past sessions to Acme  ▓▓▓▓░░░░░░░░░░  30/100`, then `✓ 100 past sessions uploaded to Acme`. Off a terminal you get plain `Beezi: 30/100 sessions read…` lines instead. Press Ctrl+C, or wait 100 seconds off a terminal, to stop following; an upload that is stopped or fails ends on `Beezi: the rest keeps uploading in the background`, and the rest keeps uploading.
@@ -96,11 +101,11 @@
 ### Improved
 - **`/beezi:sync` follows the owner's choice** — a workspace that uploads without asking uploads with no question in `/beezi:sync` too. Syncing specific workspaces with `--tenant` still asks.
 
-## 0.44.0 (2026-11-03) — Anonymized workspaces
+## 0.44.0 (2026-11-03) — De-identified data
 
 ### New
-- **Anonymized workspaces, chosen per kind** — each workspace picks what it hides: repo and folder names, branch names, session titles, this computer's name and your account email. The plugin sends made-up names for each kind the workspace hides and real ones for the rest. Hiding session titles also leaves out subagent task descriptions and error text; hiding the account email also leaves out the Claude organization name.
-- **See it at a glance** — the session banner says which workspaces are anonymized, and `/beezi:settings account` shows the name this machine appears as when the workspace hides computer names.
+- **De-identified data, chosen per kind** — each workspace picks what it hides: repo and folder names, branch names, session titles, this computer's name and your account email. The plugin sends made-up names for each kind the workspace hides and real ones for the rest. Hiding session titles also leaves out subagent task descriptions and error text; hiding the account email also leaves out the Claude organization name.
+- **See it at a glance** — the session banner says which workspaces receive de-identified data, and `/beezi:settings account` shows the name this machine appears as when the workspace hides computer names.
 - **Past sessions are summarized before any upload** — `/beezi:login`, terminal setup and a later session start show how many past sessions a workspace would get, from which dates and folders, and what each one carries, then ask. Nothing is uploaded until you choose Upload now, unless the workspace owner turned off "Ask the developer first" (from 0.45.0). "Not now" is remembered: Beezi asks again only when the workspace owner changes the setting or a new rule sends a folder there. Adding or changing a rule uploads nothing on its own.
 - **`/beezi:sync` shows what it will send first** — it prints the same summary for each workspace and asks before uploading, even for a workspace that starts from today. From 0.45.0 a workspace that uploads past sessions without asking uploads without the question.
 - **What the question hid stays hidden** — an upload hides every kind the question said was hidden, even if the workspace owner turns one off before it finishes.

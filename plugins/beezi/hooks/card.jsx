@@ -281,7 +281,7 @@ export const register = (on) => {
               <Box gap={1}>
                 <Text color={dotColor(a)}>●</Text>
                 <Text dimColor>Beezi {facts.accounts.length > 1 ? `${a.label} ` : ''}→ {a.route.target}</Text>
-                {a.anonymized && <Text dimColor>· anonymized</Text>}
+                {a.anonymized && <Text dimColor>· de-identified</Text>}
               </Box>
             ))}
             <Button key="open" label="details" hotkey="0" plain dimColor onPress={() => show($, CARD)} />
@@ -394,7 +394,7 @@ export const register = (on) => {
               <Text>{single != null ? where : a.label} → {a.route.target}</Text>
               {a.route.reason != null && <Text dimColor>({a.route.reason})</Text>}
               {a.note != null && <Text color="warning">· {a.note}</Text>}
-              {a.anonymized && <Text dimColor>· anonymized</Text>}
+              {a.anonymized && <Text dimColor>· de-identified</Text>}
             </Box>
           ))}
           {rows}
