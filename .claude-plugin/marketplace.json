@@ -24,7 +24,7 @@
       "name": "beezi-analytics",
       "source": "./plugins/beezi-analytics",
       "description": "See your Beezi usage analytics in Claude Code: spend, sessions, status and recommendations for the last 7 or 30 days. Read-only; sign in with your Beezi account.",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "author": { "name": "Beezi" },
       "license": "Apache-2.0",
       "keywords": [

@@ -1,7 +1,7 @@
 {
   "name": "beezi-analytics",
   "displayName": "Beezi",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "See your Beezi usage analytics in Claude Code: spend, sessions, status and recommendations for the last 7 or 30 days. Read-only; sign in with your Beezi account.",
   "author": {
     "name": "Beezi",
@@ -14,5 +14,5 @@
   "privacyPolicyUrl": "https://beezi.ai/privacy-policy",
   "termsOfServiceUrl": "https://beezi.ai/terms-and-conditions",
   "license": "Apache-2.0",
-  "icon": "./assets/beezi_logo.svg"
+  "icon": "./assets/beezi_logo.png"
 }

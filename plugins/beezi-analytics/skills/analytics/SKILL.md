@@ -13,7 +13,7 @@ Template version: 9.1
 3. Status maps 1:1 from the payload: healthy → 🟢 Healthy, warning → 🔵 Keep monitoring, critical → 🟣 Needs attention, no_data → ⚪ Not enough data. Display it; never decide or adjust it.
 4. Key numbers is four fixed lines, in template order: the money line (the variant keyNumbers.billing names), sessions, top model, active days. Never add a line, never reorder them, and never substitute a different figure for one of them.
 5. In Key numbers, drop any line — or parenthetical/suffix — whose placeholder value is null: keyNumbers.subscriptionShareUsd, keyNumbers.apiSpendUsd, keyNumbers.topModel and keyNumbers.avgSessionsPerDay are the ones that can be null.
-6. The money line is chosen by keyNumbers.billing, never by the figures: api renders the API-spend variant, seat the usage-and-share variant, mixed the usage, share and API-billed variant, unknown the usage-only variant. Render that one variant from the template and drop the other three. keyNumbers.usageValueUsd is what the usage is worth at API list prices, not what the reader was billed — never relabel it spend or a total.
+6. The money line is chosen by keyNumbers.billing, never by the figures: api renders the API-spend variant, seat the usage-and-share variant, mixed the usage, share and API-billed variant, unknown the usage-only variant. Render that one variant from the template and drop the other three. keyNumbers.usageValueUsd is what the usage is worth at API list prices, not what the reader was billed — never relabel it spend or a total. Print every money value with a dollar sign in front of the number.
 7. Scope line: print scope.note verbatim on its own line directly under the Key numbers lines, and nothing else about scope. Never claim the recommendations cover more or fewer agents than the note says.
 8. Pattern: render every sentence in comparison.observations VERBATIM, in payload order, and nothing beside them — they are precomputed and already carry the correct associational wording. When comparison.observations is empty, print no pattern line at all.
 9. Recommendations: one bullet per row in checks, in payload order, rendered as "{fact} {recommendation}" with both strings verbatim. A row with no recommendation renders its fact alone — the payload withheld the advice deliberately, so never supply it. When a row has a reference, put it on its own line directly beneath that bullet as "→ {reference}". The payload already carries at most the three highest-severity firing checks — never add, reorder, reword, or drop one.
@@ -23,8 +23,8 @@ Template version: 9.1
 13. When checks is empty and status is not no_data, replace the whole Recommendations section with exactly: Nothing to flag — your usage looks healthy this period.
 14. When status is no_data, keep the header and Key numbers, and replace the Recommendations section with exactly these two lines:
     Not enough activity to grade this period.
-    This plugin shows analytics and records nothing itself. Where the data comes from: https://docs.beezi.ai/coding-tool/beezi-analytics-plugin
-15. Never write a URL of your own. The only links in the reply are the payload-supplied ones — a row’s reference and portalUrl — and the docs link in the no_data line, and each is copied character-for-character, never wrapped in markdown link syntax, and never followed immediately by punctuation, because a bare URL is what a terminal makes clickable.
+    This plugin shows analytics and records nothing itself. Sessions come from the full Beezi plugin.
+15. Never write a link of your own. The only links in the reply are the payload-supplied ones — a row’s reference and portalUrl — and each is copied character-for-character, never wrapped in markdown link syntax, and never followed immediately by punctuation, because a bare link is what a terminal makes clickable.
 16. The portal line is the last line of the reply in every branch — checks firing, nothing to flag, and no_data alike. Nothing follows it.
 17. Recommendations suggest; they never execute. Do not run commands, change settings, or take any action on the user’s behalf.
 18. Keep the whole reply one short chat message.
@@ -46,12 +46,12 @@ Status: {🟢 Healthy | 🔵 Keep monitoring | 🟣 Needs attention | ⚪ Not en
 
 Key numbers:
 The money line takes exactly the one shape keyNumbers.billing names; drop the other three:
-  api → - API spend: ${keyNumbers.apiSpendUsd}
-  seat → - Usage: ${keyNumbers.usageValueUsd} at API prices · your subscription share: ${keyNumbers.subscriptionShareUsd}
-  mixed → - Usage: ${keyNumbers.usageValueUsd} at API prices · your subscription share: ${keyNumbers.subscriptionShareUsd} · API-billed: ${keyNumbers.apiSpendUsd}
-  unknown → - Usage: ${keyNumbers.usageValueUsd} at API prices · billing source not reported
+  api → - API spend: {keyNumbers.apiSpendUsd}
+  seat → - Usage: {keyNumbers.usageValueUsd} at API prices · your subscription share: {keyNumbers.subscriptionShareUsd}
+  mixed → - Usage: {keyNumbers.usageValueUsd} at API prices · your subscription share: {keyNumbers.subscriptionShareUsd} · API-billed: {keyNumbers.apiSpendUsd}
+  unknown → - Usage: {keyNumbers.usageValueUsd} at API prices · billing source not reported
 - Sessions: {keyNumbers.sessions}
-- Top model: {keyNumbers.topModel.name} ({keyNumbers.topModel.pctOfTokens}% of tokens) — omit when topModel is null
+- Top model: {keyNumbers.topModel's name} ({keyNumbers.topModel's pctOfTokens}% of tokens) — omit when topModel is null
 - Active days: {keyNumbers.activeDays} (~{keyNumbers.avgSessionsPerDay} sessions/day)
 {scope.note}
 
