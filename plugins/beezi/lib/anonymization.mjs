@@ -1,5 +1,5 @@
 import { oneLine } from './one-line.mjs';
-import { PRIVATE_MARK, ANON_KINDS, AnonKind, anonymizeReport, without } from './anonymize.mjs';
+import { PRIVATE_MARK, ANON_KINDS, anonymizeReport, without } from './anonymize.mjs';
 
 export { PRIVATE_MARK };
 
@@ -111,18 +111,6 @@ export function privateKinds(plans) {
     }
   }
   return map;
-}
-
-// The entries of a kind map whose kinds hide accounts.
-export function accountKinds(kindMap) {
-  const map = {};
-  Object.keys(kindMap).forEach((id) => { if (kindMap[id].indexOf(AnonKind.ACCOUNTS) !== -1) map[id] = kindMap[id]; });
-  return map;
-}
-
-// Each target's current kinds, keyed by workspace, for the targets that hide accounts.
-export function accountKindMap(targets) {
-  return accountKinds(privateKinds(targets.map((session) => ({ session, targets: [session.tenantId], hold: [] }))));
 }
 
 export function markPrivate(payload, kindMap) {

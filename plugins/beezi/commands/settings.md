@@ -1,6 +1,6 @@
 ---
-description: Show and change Beezi settings: rules, new folders, account and plan, crash reports, status line, plan usage check, Beezi card
-argument-hint: "[show | rules [show | add | remove <n>] | new-folders [show] | account [show] | refresh | undo | telemetry [show | on|off|correlate|anonymous] | statusline [on|off | badge on|off] | usage-check [show | on|off] | card [show | on|off]]"
+description: Show and change Beezi settings: rules, new folders, account and plan, crash reports, status line, Beezi card
+argument-hint: "[show | rules [show | add | remove <n>] | new-folders [show] | account [show] | refresh | undo | telemetry [show | on|off|correlate|anonymous] | statusline [on|off | badge on|off] | card [show | on|off]]"
 allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/accounts.mjs:*), Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/billing-capture.mjs:*), Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/key-resolve.mjs:*), Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs:*), Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/statusline-install.mjs:*), Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.mjs:*), Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/workspace.mjs:*), AskUserQuestion
 ---
 
@@ -39,8 +39,6 @@ script to read settings. The commands below only change settings or refresh the 
 | `telemetry` or `statusline`, alone or + `show`  | `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs privacy`     |
 | `telemetry <mode>` or `statusline on`/`off`     | nothing: go to Crash reports & status line                 |
 | `statusline badge on`/`off`                     | nothing: go to Crash reports & status line                 |
-| `usage-check`, alone or + `show`                | `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs privacy`     |
-| `usage-check on`/`off`                          | nothing: go to Crash reports & status line                 |
 | `card`, alone or + `show`                       | `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs privacy`     |
 | `card on`/`off`                                 | nothing: go to Crash reports & status line                 |
 | `refresh`                                       | nothing: go to Refresh my Claude plan                      |
@@ -55,7 +53,7 @@ Its output is blocks, each from a `<name …>` line to its `</name>` line:
   - one line per linked account: `account=<key> default=<yes|no> multi=<yes|no> workspaces=<n> status=<…> email=<email>`
     (`multi=yes`: the account is in several workspaces; `workspaces=<n>` is its known workspace
     count, `0` when not known yet; no such line: nothing is linked);
-  - `crash=<correlate|on|anonymous|off> statusline=<on|off> usage-check=<on|off> badge=<on|off> card=<on|off>`.
+  - `crash=<correlate|on|anonymous|off> statusline=<on|off> badge=<on|off> card=<on|off>`.
 - `<labels>` — with no arguments only: one line per `menu=` label, in the same order, the label
   with its current state (e.g. `Rules: here → Acme`, `New folders: ask me`, `Account: 2 linked`);
   these are the menu question's option labels.
@@ -76,8 +74,7 @@ block verbatim as your reply's first text, before the section's first question.
 ## Route
 
 First, `show` prints the current settings and changes nothing: `show` alone, or a section followed
-by `show` (`rules show`, `new-folders show`, `account show`, `telemetry show`, `statusline show` or
-`usage-check show`)
+by `show` (`rules show`, `new-folders show`, `account show`, `telemetry show`, `statusline show`)
 → the `<show>` block is the whole reply; stop.
 
 Otherwise, by the first word of the arguments:
@@ -87,7 +84,7 @@ Otherwise, by the first word of the arguments:
 - `account` → Account.
 - `refresh` → Account → Refresh my Claude plan.
 - `undo` → the read table's `undo` row (already done there).
-- `telemetry`, `statusline`, `usage-check` or `card` → Crash reports & status line, with the rest of the
+- `telemetry`, `statusline` or `card` → Crash reports & status line, with the rest of the
   arguments.
 - Nothing, or anything else → ask (single-select, with previews: each option's `preview` = the
   lines of its section's `<preview section="<label>">` block) "What do you want to change?" with
@@ -523,26 +520,20 @@ output verbatim and stop:
   `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs set crash=<mode>`
 - `statusline on` or `statusline off` → `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs set statusline=<on|off>`
 - `statusline badge on` or `statusline badge off` → `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs set badge=<on|off>`
-- `usage-check on` or `usage-check off` → `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs set usage-check=<on|off>`
 - `card on` or `card off` → `node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs set card=<on|off>`
 
-Otherwise the section's text is the current settings; make ONE AskUserQuestion call with four
+Otherwise the section's text is the current settings; make ONE AskUserQuestion call with three
 questions:
 
 1. (with previews: the section's text) "How should Beezi crash reports work?" with the options "Correlate (recommended)" (description
    "Crash reports with an installation ID, so support can find yours"), "On" ("Crash reports
    without an installation ID"), "Off" ("No crash reports; pending ones are deleted") and
    "Anonymous" ("Stay on, and delete the installation ID and the reports that carry it").
-2. "Should Beezi's status line record your live plan usage?" with the options "On" (description
-   "Records the usage numbers Claude Code already computes for the status line; your status line
-   looks the same"), "On, with a Beezi badge" ("Also shows where this folder's analytics go, like
-   Beezi → Acme, at the end of your status line") and "Off" ("Usage is still read from Claude
-   Code's cache, less often").
-3. "Should Beezi check your plan usage where the status line can't run, like the desktop app?"
-   with the options "Off" (description "Nothing is sent from the desktop app; usage is read from
-   Claude Code's cache") and "On" ("One small Haiku request on your plan at most every 30 minutes,
-   only when no fresher reading exists").
-4. "Should the Beezi card show above the prompt?" with the options "On" (description "Shows where
+2. "Should Beezi's status line be on?" with the options "On" (description "Shows folder, model and
+   plan usage, or wraps the status line you already have so it looks the same"), "On, with a Beezi
+   badge" ("Also shows where this folder's analytics go, like Beezi → Acme, at the end of your
+   status line") and "Off" ("Your own status line, or none, as before").
+3. "Should the Beezi card show above the prompt?" with the options "On" (description "Shows where
    this folder's analytics go, upload progress and choices above the prompt in the terminal and
    the desktop app") and "Off" ("No card; the start message says where analytics go, and uploads
    still show their progress").
@@ -550,18 +541,17 @@ questions:
 Add ", current setting" to the description of the option matching `crash=` (`correlate`, `on`,
 `off`, `anonymous`), of the one matching `statusline=` and `badge=` (`statusline=on badge=off`
 → "On", `statusline=on badge=on` → "On, with a Beezi badge", `statusline=off` → "Off") and of
-the one matching `usage-check=` (`on` → "On", `off` → "Off") and of the one matching `card=`
-(`on` → "On", `off` → "Off").
+the one matching `card=` (`on` → "On", `off` → "Off").
 
 Then apply only what changed, in ONE command: run EXACTLY
 
-`node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs set crash=<correlate|on|off|anonymous> statusline=<on|off> badge=<on|off> usage-check=<on|off> card=<on|off>`
+`node ${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs set crash=<correlate|on|off|anonymous> statusline=<on|off> badge=<on|off> card=<on|off>`
 
 keeping only the parts whose answer differs from the current one (`crash=` for a crash-report
 change; for question 2, "On" means `statusline=on badge=off`, "On, with a Beezi badge"
 `statusline=on badge=on` and "Off" `statusline=off`, and only the parts that differ from the
-current `statusline=` and `badge=` are kept; `usage-check=` for a question 3 change; `card=` for
-a question 4 change). Write its
+current `statusline=` and `badge=` are kept; `card=` for
+a question 3 change). Write its
 output verbatim. When nothing changed,
 run nothing and say the settings are unchanged.
 

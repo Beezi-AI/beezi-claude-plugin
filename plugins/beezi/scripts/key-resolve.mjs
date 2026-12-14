@@ -68,13 +68,14 @@ export function parseArgs(argv) {
   return out;
 }
 
-// The env every call in this file is judged by, in the three places a setup token can live:
+// The env every call in this file is judged by, in the four places a setup token can live:
 //
 //   1. process.env — where it is in a session Claude Code did not scrub it out of.
 //   2. The `env` block of the user's Claude settings.
-//   3. The OS-level persistent environment.
+//   3. The claude process's own launch env (macOS and Linux; none on Windows).
+//   4. The OS-level persistent environment.
 //
-// All three tiers live in ONE place — oauthTokenEnvWithOsProbe in lib/claude-settings-env.mjs,
+// All four tiers live in ONE place — oauthTokenEnvWithOsProbe in lib/claude-settings-env.mjs,
 // which the SessionStart and checkpoint hooks use as well. A second copy of the chain here would
 // drift from theirs the first time either changed.
 //
@@ -115,7 +116,7 @@ async function runStatus(token, env, auth, checkIn, workspace) {
   }
   // Answered before any request, and with the SAME predicate the fingerprint uses, so the two
   // cannot drift: "there is no key here" and "the portal did not answer" are opposite actions.
-  // `env` has already been through all three homes of the token (see main()), so reaching
+  // `env` has already been through every home of the token (see main()), so reaching
   // here means the machine genuinely has none — not merely that Claude Code scrubbed it out of
   // this process, which by itself is true of every session.
   if (!hasOauthTokenIdentity(env)) {
@@ -125,18 +126,18 @@ async function runStatus(token, env, auth, checkIn, workspace) {
     // this status at all — a paragraph about CLAUDE_CODE_OAUTH_TOKEN, its scrubbing and where to
     // re-home it was the loudest thing in the command for the users it least applied to.
     //
-    // `hint` carries what that paragraph was for, unprinted. One home of the token stays invisible
-    // from here whatever we do: a plain `export CLAUDE_CODE_OAUTH_TOKEN=...` in a shell profile is
+    // `hint` carries what that paragraph was for, unprinted. On Windows one home of the token stays
+    // invisible from here: a plain `export CLAUDE_CODE_OAUTH_TOKEN=...` in a shell profile is
     // the documented, most common way to set one, and Claude Code deletes the variable from every
-    // subprocess it spawns — this script included — so an exported token that the session is
-    // actively authenticating with reaches us as nothing at all. Those users are exactly the ones
+    // subprocess it spawns — this script included — and only macOS and Linux can read it back from
+    // the claude process's launch env. Those Windows users are exactly the ones
     // the local capture answers wrongly (it reads a previous login's leftovers), and this field is
     // what a support conversation or a log has to explain it with.
     emit({
       ok: false,
       status: 'no_key',
       message: 'Beezi: this machine does not sign in with a Claude setup token — its plan is read from the Claude login instead.',
-      hint: 'A setup token exported in a shell profile is invisible to this plugin: Claude Code removes CLAUDE_CODE_OAUTH_TOKEN from every command it runs. Put it in the "env" block of ~/.claude/settings.json (or the OS user environment) if this machine uses one.',
+      hint: 'On Windows, a setup token exported in a shell profile is invisible to this plugin: Claude Code removes CLAUDE_CODE_OAUTH_TOKEN from every command it runs. Put it in the "env" block of ~/.claude/settings.json (or the OS user environment) if this machine uses one.',
     });
     return;
   }

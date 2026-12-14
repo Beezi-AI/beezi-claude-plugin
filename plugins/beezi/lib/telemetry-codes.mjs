@@ -17,6 +17,10 @@ export const DIAGNOSTIC_CODES = Object.freeze({
   MCP_STARTUP_FAILED: 'mcp_startup_failed',
   HOOK_IMPORT_FAILED: 'hook_import_failed',
   INSTALLATION_BINDING_FAILED: 'installation_binding_failed',
+  // SERVER FLOOR: the portal must know this code before a plugin version that sends it ships.
+  // Until it does, the portal rejects each such event and the plugin deletes it; the other events
+  // in the batch are unaffected. Deploy the portal first.
+  USAGE_FETCH_FAILED: 'usage_fetch_failed',
 });
 
 export const DIAGNOSTIC_SOURCES = Object.freeze({

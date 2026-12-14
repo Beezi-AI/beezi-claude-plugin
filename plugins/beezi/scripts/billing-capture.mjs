@@ -99,7 +99,7 @@ async function run() {
     if (parsed.plan != null) {
       try { account = readClaudeAccount(); } catch { account = null; }
     }
-    const config = buildConfig(parsed, process.env, new Date(), account, anchor);
+    const config = buildConfig(parsed, oauthTokenEnvWithOsProbe(process.env), new Date(), account, anchor);
     writeBillingConfig(config);
     console.log(`✓ Beezi billing captured: source=${config.source} plan=${config.plan == null ? 'n/a' : config.plan}${gateway}.`);
     // The user just declared how this machine pays — that answer is exactly what the check-in

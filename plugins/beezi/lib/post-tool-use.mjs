@@ -13,6 +13,17 @@ export function isCheckpointToolUse(input) {
   return isGitCheckpointCommand(typeof command === 'string' ? command : '');
 }
 
+// A long turn can pass with no prompt or compaction, so the usage reading rides on the work above.
+// Its own try/catch: a failed ping never touches the job's result.
+async function pingUsage(input, deps) {
+  try {
+    const ping = deps.pingUsageSnapshot == null
+      ? (await import('./usage-ping.mjs')).pingUsageSnapshot
+      : deps.pingUsageSnapshot;
+    await ping({ sessionId: input.session_id });
+  } catch {}
+}
+
 // -> { job: 'checkpoint' | 'pulse', result }. Throws only what the job throws (runHook records it).
 export async function dispatchPostToolUse(input, deps = {}) {
   const recordPermissionMode = deps.recordPermissionMode == null ? _recordPermissionMode : deps.recordPermissionMode;
@@ -32,7 +43,10 @@ export async function dispatchPostToolUse(input, deps = {}) {
     const result = await runCheckpoint(input, {}, { backgroundFlush: true, localOnly: true });
     // This checkpoint covered the window a pulse would: no pulse within the next interval.
     if (input.session_id) refreshPulseClaim(input.session_id);
+    await pingUsage(input, deps);
     return { job: 'checkpoint', result };
   }
-  return { job: 'pulse', result: await maybeRunPulse(input) };
+  const result = await maybeRunPulse(input);
+  if (result.ran === true) await pingUsage(input, deps);
+  return { job: 'pulse', result };
 }

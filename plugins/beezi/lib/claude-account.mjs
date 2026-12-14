@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -6,11 +7,53 @@ import path from 'path';
 // It is a plain file on every platform — including macOS, where the OAuth tokens live
 // in the Keychain — and its `oauthAccount` object carries the subscription metadata with
 // NO access/refresh token. Reading it is how we get plan info without touching a secret.
-export function configCandidates(env, homedir) {
+function configCandidates(env, homedir) {
   const out = [];
   if (env.CLAUDE_CONFIG_DIR) out.push(path.join(env.CLAUDE_CONFIG_DIR, '.claude.json'));
   out.push(path.join(homedir, '.claude.json'));
   return out;
+}
+
+// The session's own `.claude.json`, with no fallback from a set CLAUDE_CONFIG_DIR to the home file.
+function ownConfigFile(env, homedir) {
+  return path.join(env.CLAUDE_CONFIG_DIR || homedir, '.claude.json');
+}
+
+const DEFAULT_FOLDER_KEY = 'default';
+
+function shortHash(text) {
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 8);
+}
+
+// The path rules of the platform a caller names (deps.platform), not only the host's: on a real
+// machine the two agree, and a stated platform keeps its own separators on any host.
+export function pathFor(deps = {}) {
+  const platform = deps.platform == null ? process.platform : deps.platform;
+  return platform === 'win32' ? path.win32 : path.posix;
+}
+
+// Where Claude Code keeps its sign-in, named as Claude Code 2.1.330 names it: a defined
+// CLAUDE_SECURESTORAGE_CONFIG_DIR (even empty) wins over the raw, unresolved CLAUDE_CONFIG_DIR text.
+export function claudeCredentialStore(env, deps = {}) {
+  const homedir = deps.homedir == null ? os.homedir() : deps.homedir;
+  const folder = env.CLAUDE_SECURESTORAGE_CONFIG_DIR == null ? env.CLAUDE_CONFIG_DIR : env.CLAUDE_SECURESTORAGE_CONFIG_DIR;
+  return {
+    keychainSuffix: folder ? shortHash(folder.normalize('NFC')) : null,
+    credentialsDir: (folder || pathFor(deps).join(homedir, '.claude')).normalize('NFC'),
+  };
+}
+
+// Names the credential a session uses in file names: on macOS its keychain item's suffix, elsewhere
+// 'default' for ~/.claude however it is spelled, else the first 8 hex of the SHA-256 of the
+// credentials folder's resolved path.
+export function configFolderKey(env, deps = {}) {
+  const homedir = deps.homedir == null ? os.homedir() : deps.homedir;
+  const platform = deps.platform == null ? process.platform : deps.platform;
+  const store = claudeCredentialStore(env, { homedir, platform });
+  if (platform === 'darwin') return store.keychainSuffix || DEFAULT_FOLDER_KEY;
+  const p = pathFor({ platform });
+  const folder = p.resolve(store.credentialsDir);
+  return folder === p.resolve(homedir, '.claude') ? DEFAULT_FOLDER_KEY : shortHash(folder);
 }
 
 // Coarse product tier from the org/seat shape (team/enterprise/max/pro/free), or null.
@@ -113,13 +156,15 @@ export function readClaudeAccountAnchor(deps = {}) {
 
 // Read ONLY the non-secret oauthAccount subscription fields. Never opens `.credentials.json`,
 // never returns or exposes access/refresh tokens. Returns null when no account info exists.
+// deps.ownFolderOnly reads only the session's own config folder's `.claude.json`, skipping the other candidates.
 export function readClaudeAccount(deps = {}) {
   const readFile = deps.readFile == null ? ((p) => fs.readFileSync(p, 'utf-8')) : deps.readFile;
   const exists = deps.exists == null ? ((p) => fs.existsSync(p)) : deps.exists;
   const env = deps.env == null ? process.env : deps.env;
   const homedir = deps.homedir == null ? os.homedir() : deps.homedir;
 
-  for (const p of configCandidates(env, homedir)) {
+  const candidates = deps.ownFolderOnly ? [ownConfigFile(env, homedir)] : configCandidates(env, homedir);
+  for (const p of candidates) {
     if (!exists(p)) continue;
     let account;
     try {

@@ -5,6 +5,7 @@ import { accountsRoot, uploadWorkerFile } from './paths.mjs';
 import { readJson, writeJsonSecure } from './fs-store.mjs';
 import { acquireOwnedLock } from './single-instance-lock.mjs';
 import { AUTH_STATES } from './auth-state.mjs';
+import { logDebug as _logDebug } from './debug-log.mjs';
 
 // The background uploader: one process per Beezi home drains every linked account's queue under
 // the owned lock `upload` (<home>/upload.lock), so hooks only enqueue and hand off.
@@ -118,9 +119,7 @@ async function loadModules() {
   const sessions = await import('./sessions.mjs');
   const accounts = await import('./accounts.mjs');
   const delivery = await import('./outbox-delivery.mjs');
-  const snapshots = await import('./usage-snapshot-report.mjs');
   const binding = await import('./installation-binding.mjs');
-  const settingsEnv = await import('./claude-settings-env.mjs');
   return {
     flushQueue: checkpoint.flushQueue,
     postBudgetMs: checkpoint.POST_BUDGET_MS,
@@ -130,15 +129,12 @@ async function loadModules() {
     diagnosticsSession: sessions.diagnosticsSession,
     getDefaultKey: accounts.getDefaultKey,
     deliverOutbox: delivery.deliverOutbox,
-    drainStatuslineSnapshots: snapshots.drainStatuslineSnapshots,
     bindInstallationIfNeeded: binding.bindInstallationIfNeeded,
-    resolveEnv: () => settingsEnv.oauthTokenEnvWithOsProbe(process.env),
   };
 }
 
 // Drains the queue in passes until it is empty, then exits. Each pass, per account: flushQueue,
-// then deliverOutbox (lib/outbox-delivery.mjs); then one statusline drain across every account's
-// snapshot targets, and (first pass only) the installation binding. Returns
+// then deliverOutbox (lib/outbox-delivery.mjs); then (first pass only) the installation binding. Returns
 // { outcome: 'busy'|'no-accounts'|'auth-busy'|'empty'|'stalled'|'tracking-disabled'|'lock-lost'|'deadline', passes, flushed }.
 // A throw inside the run still releases the lock and records `crash` before it propagates.
 export async function runUploadWorker(deps = {}) {
@@ -151,10 +147,16 @@ export async function runUploadWorker(deps = {}) {
   const setIntervalImpl = deps.setIntervalImpl == null ? setInterval : deps.setIntervalImpl;
   const clearIntervalImpl = deps.clearIntervalImpl == null ? clearInterval : deps.clearIntervalImpl;
   const postableFiles = deps.postableFiles == null ? postableQueueFiles : deps.postableFiles;
+  const logDebug = deps.logDebug == null ? _logDebug : deps.logDebug;
+  // `logged` adds what only the log carries: the retryAfterAt the run's last status write set.
+  const done = (result, logged) => {
+    logDebug({ kind: 'upload', ...result, ...logged });
+    return result;
+  };
 
   let lock = acquireLock(UPLOAD_LOCK);
   // Another worker (or /beezi:sync) is sending. Its status is the truth; do not touch it.
-  if (lock == null) return { outcome: 'busy', passes: 0, flushed: 0 };
+  if (lock == null) return done({ outcome: 'busy', passes: 0, flushed: 0 });
   onLock(lock);
 
   // Below-normal priority so a long drain never competes with the user's editor or build.
@@ -165,10 +167,9 @@ export async function runUploadWorker(deps = {}) {
   let flushed = 0;
   let progressTotal = 0;
   let outcome = null;
+  let retryAfterAt = null;
   // Once per run, across the re-acquire rounds below.
   let bindingTried = false;
-  let envResolved = false;
-  let envValue = null;
   // Batches unless a fallback in an earlier run marked the server as one without the batch route.
   // Read once per run (re-acquire rounds keep it); BEEZI_NO_BATCH=1 is honored inside flushQueue.
   const batchUnsupportedUntil = Number(readUploadStatus().batchUnsupportedUntil);
@@ -195,10 +196,8 @@ export async function runUploadWorker(deps = {}) {
       const linkedSessions = deps.linkedSessions == null ? mods.linkedSessions : deps.linkedSessions;
       const getAuthentication = deps.getAuthentication == null ? mods.getAuthentication : deps.getAuthentication;
       const deliverOutbox = deps.deliverOutbox == null ? mods.deliverOutbox : deps.deliverOutbox;
-      const drainStatuslineSnapshots = deps.drainStatuslineSnapshots == null ? mods.drainStatuslineSnapshots : deps.drainStatuslineSnapshots;
       const bindInstallationIfNeeded = deps.bindInstallationIfNeeded == null ? mods.bindInstallationIfNeeded : deps.bindInstallationIfNeeded;
       const getDefaultKey = deps.getDefaultKey == null ? mods.getDefaultKey : deps.getDefaultKey;
-      const resolveEnv = deps.resolveEnv == null ? mods.resolveEnv : deps.resolveEnv;
       const postBudgetMs = mods.postBudgetMs;
 
       // Nobody is waiting on this process, so credential reads get the interactive caps: the
@@ -208,15 +207,6 @@ export async function runUploadWorker(deps = {}) {
         const auth = await getAuthentication(d, Object.assign({}, o, { waitMs: mods.interactiveWaitMs }));
         if (auth != null && auth.authState === AUTH_STATES.REFRESHING) refreshSeen = true;
         return auth;
-      };
-      // The env snapshot posts stamp their identity with: resolved once per run, and only when a
-      // snapshot is sent (the OS probe may start a process). Held in memory, never written.
-      const getEnv = () => {
-        if (!envResolved) {
-          envValue = resolveEnv();
-          envResolved = true;
-        }
-        return envValue;
       };
       let sessions = [];
       for (let resolves = 1; ; resolves += 1) {
@@ -241,7 +231,6 @@ export async function runUploadWorker(deps = {}) {
           lastPassStart = passStart;
           const results = [];
           const outboxResults = [];
-          const drainTargets = [];
           // Per account: the queued reports first, then the outbox (errors, timelines, snapshot).
           for (const session of sessions) {
             let r;
@@ -249,11 +238,10 @@ export async function runUploadWorker(deps = {}) {
             results.push(r == null ? {} : r);
             let o;
             try {
-              o = await deliverOutbox(session, { deadline, postBudgetMs, getAuthentication: interactiveAuth, getEnv });
+              o = await deliverOutbox(session, { deadline, postBudgetMs, getAuthentication: interactiveAuth });
             } catch { o = { failed: 1 }; }
             o = o == null ? {} : o;
             outboxResults.push(o);
-            if (Array.isArray(o.drainTargets)) for (const target of o.drainTargets) drainTargets.push(target);
           }
           // The batch route was not understood and the single route then delivered: an older
           // server. Remember it for BATCH_UNSUPPORTED_MS and post one by one for the rest of the
@@ -261,11 +249,6 @@ export async function runUploadWorker(deps = {}) {
           if (batching && results.some((r) => r.batchFallbackDelivered === true)) {
             writeUploadStatus({ batchUnsupportedUntil: now() + BATCH_UNSUPPORTED_MS });
             batching = false;
-          }
-          // The statusline backlog goes out once, to every account's snapshot targets together:
-          // a row clears only after every recipient it was given settled it.
-          if (drainTargets.length > 0 && now() + postBudgetMs <= deadline) {
-            try { await drainStatuslineSnapshots(drainTargets, { env: getEnv() }); } catch { /* best-effort */ }
           }
           // Associates this machine's installation ID with the diagnostics account, once per run.
           if (!bindingTried) {
@@ -304,7 +287,9 @@ export async function runUploadWorker(deps = {}) {
     } finally {
       if (heartbeat != null) { try { clearIntervalImpl(heartbeat); } catch { /* best-effort */ } }
       try { lock.release(); } catch { /* best-effort: a leaked lock self-heals after LOCK_STALE_MS */ }
-      writeUploadStatus(workerExitStatus(roundOutcome == null ? 'crash' : roundOutcome, now()));
+      const status = workerExitStatus(roundOutcome == null ? 'crash' : roundOutcome, now());
+      retryAfterAt = status.retryAfterAt;
+      writeUploadStatus(status);
     }
     outcome = roundOutcome;
 
@@ -319,5 +304,5 @@ export async function runUploadWorker(deps = {}) {
     lock = next;
     onLock(lock);
   }
-  return { outcome, passes, flushed };
+  return done({ outcome, passes, flushed }, { retryAfterAt });
 }

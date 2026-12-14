@@ -90,17 +90,19 @@ export function setupMain(deps) {
   deps.onInterrupt(stop);
   const interactive = canReadKeys({ input, output, env: deps.env });
   const ask = deps.createPrompt({ input, output, style, interactive, onInterrupt: stop, format });
-  // The settings env block over the shell's, without the setup token, as Claude Code gives its hooks.
+  // The settings env block over the shell's. Hooks recover a shell or settings setup token from the
+  // claude process everywhere but Windows, so only there do the steps run without it.
   const settings = deps.settingsEnv();
   const env = Object.assign({}, deps.env, settings);
-  delete env[OAUTH_TOKEN];
+  const windows = (deps.platform == null ? process.platform : deps.platform) === 'win32';
+  if (windows) delete env[OAUTH_TOKEN];
   const activity = output.isTTY === true && deps.env.TERM !== 'dumb';
   run = deps.createRunner({
     root: deps.root, cwd, env, sessionKeys: SESSION_KEYS, paint: format,
     output, activity, margin: MARGIN, accent: style.accent,
   });
   const progress = (label) => { run.setLabel(label); };
-  const notices = hiddenShellToken(deps, settings) ? [HIDDEN_TOKEN] : [];
+  const notices = windows && hiddenShellToken(deps, settings) ? [HIDDEN_TOKEN] : [];
   return deps.runSetup({ run, ask, print, progress, style, notices, output, activity, interrupt })
     .catch((error) => {
       print(`✗ ${friendlyMessage(error)}`);

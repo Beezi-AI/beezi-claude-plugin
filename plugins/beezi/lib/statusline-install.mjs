@@ -4,10 +4,11 @@ import { fileURLToPath } from 'url';
 import { beeziHome, claudeHome } from './paths.mjs';
 import { readJson, writeJsonSecure } from './fs-store.mjs';
 
-// Installs the status-line wrapper that feeds lib/statusline-usage.mjs. Claude Code has no
-// plugin component for status lines (only hooks/commands/skills/MCP), so the live rate-limit
-// capture only exists once `settings.json → statusLine` points at a script of ours. That is a
-// USER setting — this module is only ever run from /beezi:login after the user agrees.
+// Installs the status-line wrapper. Claude Code has no plugin component for status lines (only
+// hooks/commands/skills/MCP), so Beezi's line only draws once `settings.json → statusLine` points
+// at a script of ours. It draws the user's own status line unchanged, or Beezi's default line when
+// there was none, plus the Beezi badge when that is on. That is a USER setting — this module is
+// only ever run from /beezi:login after the user agrees.
 //
 // The wrapper is a tiny shim at a STABLE path (beeziHome()) — sh on macOS/Linux, PowerShell on
 // Windows — because the plugin's own path is versioned and changes on every update. The shim
@@ -104,8 +105,7 @@ function shShimContent(chainCommand, deps) {
   // falls back to running the chained command directly (or printing nothing if there was none).
   const fallback = chainCommand ? `printf '%s' "$input" | ${chainCommand}` : ':';
   return `#!/bin/sh
-# Beezi status line shim — installed by /beezi:login. Records the rate-limit state Claude Code
-# hands every render, then draws your previous status line unchanged.
+# Beezi status line shim — installed by /beezi:login. Draws your previous status line unchanged.
 # Remove with: /beezi:login → decline, or node <plugin>/scripts/statusline-install.mjs --uninstall
 input=$(cat)
 script=$(ls -t ${glob} 2>/dev/null | head -n 1)
@@ -120,8 +120,7 @@ fi
 
 function psShimContent(chainCommand, deps) {
   const { glob, current } = captureScriptPaths(deps);
-  return `# Beezi status line shim — installed by /beezi:login. Records the rate-limit state Claude Code
-# hands every render, then draws your previous status line unchanged.
+  return `# Beezi status line shim — installed by /beezi:login. Draws your previous status line unchanged.
 # Remove with: /beezi:login → decline, or node <plugin>/scripts/statusline-install.mjs --uninstall
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -208,7 +207,7 @@ export function installStatusline(deps = {}) {
   }
 
   if (alreadyOurs) {
-    return { ok: true, message: 'Beezi: status line already installed — live usage capture is on.' };
+    return { ok: true, message: 'Beezi: status line already installed.' };
   }
   settings.statusLine = {
     type: 'command',
@@ -218,28 +217,8 @@ export function installStatusline(deps = {}) {
   writeSettings(settings);
 
   return chain
-    ? { ok: true, message: 'Beezi: status line wrapped — live usage capture is on; your existing status line still renders unchanged.' }
-    : { ok: true, message: 'Beezi: status line installed — live usage capture is on (folder · model · plan usage).' };
-}
-
-// True when this machine took the wrapper but its status line no longer runs one. Claude Code's
-// own /statusline (and the statusline-setup agent, and any hand-edit) replaces
-// settings.json → statusLine outright, and nothing here re-installs: the capture just stops, with
-// no symptom the user could connect to it. Detecting it is all we do — re-writing a status-line
-// setting the user changed on purpose is exactly the consent this module is careful about, so the
-// caller nudges and the fix stays /beezi:login.
-//
-// Never installed (or properly uninstalled) reads as fine: only a machine that agreed once is
-// owed the notice. Another variant's shim also reads as fine — the capture is running, just not
-// out of this home.
-export function statuslineCaptureDetached(deps = {}) {
-  const platform = deps.platform == null ? process.platform : deps.platform;
-  if (readJson(originalFile()) == null) return false;
-  const { settings, error } = readSettings();
-  if (error) return false;
-  const command = commandOf(settings.statusLine);
-  if (commandUsesShim(command, statuslineShimFile(platform))) return false;
-  return beeziShimPath(command) == null;
+    ? { ok: true, message: 'Beezi: status line wrapped — your existing status line still renders unchanged.' }
+    : { ok: true, message: 'Beezi: status line installed (folder · model · plan usage).' };
 }
 
 // True when settings.json → statusLine runs our shim or any Beezi variant's.
@@ -274,7 +253,7 @@ export function uninstallStatusline(deps = {}) {
   return {
     ok: true,
     message: pointsAtUs
-      ? 'Beezi: status line restored — live usage capture is off.'
+      ? 'Beezi: status line restored.'
       : 'Beezi: status line was not ours to restore — shim removed, settings left untouched.',
   };
 }

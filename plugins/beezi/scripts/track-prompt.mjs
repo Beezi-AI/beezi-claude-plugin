@@ -1,8 +1,10 @@
 import { readHookInput } from '../lib/hook-input.mjs';
 import { recordPermissionMode } from '../lib/permission-mode-store.mjs';
 import { linkedAccountKeys, promptUploadLines } from '../lib/prompt-upload-line.mjs';
+import { logDebug } from '../lib/debug-log.mjs';
 
 // UserPromptSubmit hook: records the permission mode for /beezi:login's preflight, and shows a running past-session upload when the card isn't drawing.
+const started = Date.now();
 const input = readHookInput();
 
 // This is the hook that fires for a SLASH COMMAND — verified carrying permission_mode on Claude
@@ -13,6 +15,7 @@ const input = readHookInput();
 if (input != null) recordPermissionMode(input.session_id, input.permission_mode);
 
 // Never throws and prints nothing on any error: a hook must not fail over a progress line.
+const entry = { kind: 'hook', source: 'track-prompt', outcome: 'ok' };
 try {
   if (input != null) {
     const lines = promptUploadLines({
@@ -23,6 +26,10 @@ try {
     });
     if (lines.length > 0) process.stdout.write(JSON.stringify({ systemMessage: lines.join('\n') }));
   }
-} catch {
+} catch (error) {
   // no output
+  Object.assign(entry, { outcome: 'crash', error: error instanceof Error ? error.message : String(error) });
 }
+
+// Not on runHook, so it logs its own run, the same way.
+logDebug({ ...entry, ms: Date.now() - started });

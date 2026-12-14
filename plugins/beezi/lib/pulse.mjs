@@ -3,10 +3,10 @@ import path from 'path';
 import { stateDir } from './paths.mjs';
 
 // A long agent turn fires no Stop and often no git command for an hour, so nothing checkpoints:
-// token segments, the timeline, usage snapshots and statusline rows all wait for the turn to
-// end. The pulse rides PostToolUse for EVERY tool and bounds that wait: almost every firing is
-// a single stat() and exit; only when the last pulse is older than the interval does it pay for
-// a full turn-end-grade checkpoint.
+// token segments, the timeline and usage snapshots all wait for the turn to end. The pulse rides
+// PostToolUse for EVERY tool and bounds that wait: almost every firing is a single stat() and
+// exit; only when the last pulse is older than the interval does it pay for a full turn-end-grade
+// checkpoint.
 export const PULSE_INTERVAL_MS = 15 * 60 * 1000;
 
 const markerFile = (sessionId) => path.join(stateDir(), `${sessionId}.pulse`);
@@ -58,7 +58,7 @@ export async function maybeRunPulse(input, deps = {}) {
   const runCheckpoint =
     deps.runCheckpoint == null ? (await import('./checkpoint.mjs')).runCheckpoint : deps.runCheckpoint;
   // The pulse substitutes for a Stop that is not coming, so it runs what a Stop would: segments,
-  // plus the timeline, usage snapshot and statusline drain on the Stop cadence. localOnly: no
+  // plus the timeline and usage snapshot on the Stop cadence. localOnly: no
   // credential read and no network; the queue and the outbox go to the background uploader.
   // No lockWaitMs: a PostToolUse run skips when the session lock is held.
   const result = await runCheckpoint(input, {}, { emitTimeline: 'cadence', backgroundFlush: true, localOnly: true });

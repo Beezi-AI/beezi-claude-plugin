@@ -1,23 +1,15 @@
 import { resolveKeyFingerprint, isKeyScoped } from './oauth-identity.mjs';
 
-// SERVER FLOOR: the usage-snapshot half of this stamp needs an API that accepts account_email,
-// account_org_uuid/account_org_name and oauth_key_prefix/last4/length on POST
-// /me/claude-code/usage, and the session report needs account_org_uuid/account_org_name on POST
-// /sessions/report. Both ValidationPipes run forbidNonWhitelisted, so against an older API those
-// fields 400 the WHOLE request — a refused snapshot is settled and dropped, a refused report never
-// lands. Do not publish a plugin version carrying this before that API is live in prod. Same rule,
-// same reason, as oauth-identity.mjs's floor.
+// SERVER FLOOR: the session report needs account_org_uuid/account_org_name on POST
+// /sessions/report. Its ValidationPipe runs forbidNonWhitelisted, so against an older API those
+// fields 400 the WHOLE request and the report never lands. Do not publish a plugin version
+// carrying this before that API is live in prod. Same rule, same reason, as oauth-identity.mjs's
+// floor.
 
-// WHICH vendor account this session runs under, in every shape it can prove — the one answer
-// both ingest paths send.
-//
-// It exists as its own module because there are two of them. The session report
-// (lib/checkpoint.mjs) and the usage snapshots (lib/usage-snapshot-report.mjs) POST to different
-// routes, and the server resolves an account from each independently: uuid (with its
+// WHICH vendor account this session runs under, in every shape it can prove. Only the session
+// report (lib/checkpoint.mjs) sends it; the server resolves an account from it by uuid (with its
 // organization), then the reported email through the caller's own account links, then the
-// setup-token fingerprint. Two builders that read the same sources in a different ORDER would land
-// the same machine's sessions and its limits data on two different accounts — a divergence no test
-// would catch, because each builder is right on its own. One function makes that unrepresentable.
+// setup-token fingerprint. A usage snapshot carries the identity stored on its own reading instead.
 //
 // THE LIVE LOGIN FIRST, when it names an account. `~/.claude.json`'s oauthAccount, read live (and
 // honouring CLAUDE_CONFIG_DIR), is the login THIS session runs under. `~/.beezi/billing.json` is
@@ -30,7 +22,7 @@ import { resolveKeyFingerprint, isKeyScoped } from './oauth-identity.mjs';
 // EXCEPT on a record that belongs to a setup key, where billing.json stays the source of truth and
 // its nulls stay answers. A machine authenticating with a setup token has a ~/.claude.json
 // describing whoever logged in interactively last, and the token can be invisible to every env
-// tier (exported from a shell profile), so the fingerprint branch below never fires. The RECORD
+// tier (a shell export on Windows), so the fingerprint branch below never fires. The RECORD
 // still knows: isKeyScoped (a stored fingerprint or an `oauth_key` anchor) or a plan the CLI
 // confirmed is a setup token's (planSource 'unresolved'). Treating a null billing field as
 // "unknown, go look at claude.json" there would reach for exactly the value that is wrong on
@@ -51,8 +43,7 @@ import { resolveKeyFingerprint, isKeyScoped } from './oauth-identity.mjs';
 // treats an explicit null as a claim.
 
 // A record the live login must not override: it belongs to a setup key, so ~/.claude.json describes
-// someone else's interactive login. See the header. Exported for the status-line drain, whose rows
-// carry an identity read from that same file.
+// someone else's interactive login. See the header.
 export function recordOwnsIdentity(billingConfig) {
   if (billingConfig == null) return false;
   return isKeyScoped(billingConfig) || billingConfig.planSource === 'unresolved';

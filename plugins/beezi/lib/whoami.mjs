@@ -86,6 +86,7 @@ export async function probeIdentity(session, deps = {}) {
       tenants: parseTenants(body.tenants),
       anonymization: parseAnonymization(body.anonymization, tenantId),
       pastSessions: parsePastSessions(body.pastSessions),
+      devMode: typeof body.devMode === 'boolean' ? body.devMode : null,
     },
   };
 }

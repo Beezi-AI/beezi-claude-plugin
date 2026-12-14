@@ -1,5 +1,34 @@
 # Beezi plugin release notes
 
+## 0.46.13 (2026-12-14) — Options from your Beezi account
+
+### Improved
+- **Options from your Beezi account** — some plugin options now come from your Beezi account, so they are the same on every machine you use.
+
+## 0.46.12 (2026-12-14) — Plan usage straight from Anthropic
+
+### Improved
+- **Plan usage from one direct request** — Plan usage no longer needs the status line. Beezi now asks Anthropic for it directly, with one request at most every 15 minutes per Claude sign-in, for each installed Beezi plugin, while you work. It reads the sign-in wherever Claude Code keeps it in the keychain or `.credentials.json`. There is no setup step.
+- **More detail in each usage row** — rows now include your weekly limit for each model and any extra-usage spend.
+- **What is read and where it goes** — Beezi never stores your Claude sign-in token, never sends it to Beezi and never changes or refreshes it. It reads the token already on your machine and sends it only to Anthropic's usage endpoint.
+- **Each reading keeps its own account** — a reading is saved with the Claude account it was read for and goes to Beezi under that identity. Its plan comes from Beezi's plan record only when that record names the same Claude account and organization; otherwise from that sign-in's own `.claude.json`. Nothing from another sign-in on the machine is added.
+- **Plan usage for setup-token sessions** — when Claude Code runs on a setup token (`CLAUDE_CODE_OAUTH_TOKEN`) in the terminal or VS Code, Beezi now reads that token's own plan usage. It runs one small background `claude -p` request with the token, at most every 15 minutes per Claude config folder, while you work. Beezi finds the token in Claude Code's own process environment, so a token exported in your shell profile counts too (macOS and Linux). The token goes only to that `claude` process, never on a command line, to disk or to Beezi.
+- **Sent under the key, not an account** — a setup-token reading carries only the key's fingerprint (its first 12 and last 4 characters and its length), never an email, organization or plan.
+- **A shell-exported setup token now identifies the machine** — on macOS and Linux, Beezi reads a token exported in your shell profile from Claude Code's process, so session reports and the account check-in name the key (its fingerprint only, never an email or account id), as a token in `settings.json` already did. Terminal setup keeps that token too, so it registers the machine the same way. On upgrade, such a machine's new sessions go to a new account named by the key; they are not merged into your existing account automatically, and an admin can link the two in the portal. After an in-session `/login`, sessions keep reporting under the key until you restart Claude Code.
+- **No reading without a usable sign-in** — sessions that run on an API key, sessions with `CLAUDE_CODE_CUSTOM_OAUTH_URL` set (for example FedStart), and machines whose plan record belongs to a setup key Beezi cannot read take no reading.
+- **A failed check shows up in crash reports** — with crash reports on, a plan-usage check that ends without a reading because of Anthropic's usage endpoint or the Claude sign-in token records one event. It names the outcome, such as `missing-scope`, and the HTTP status. A local error records the error's type name instead. A skipped check, or one that stops because the account changed, records nothing. The event holds no email, organization, plan or token. With account correlation on, it carries the installation ID like every report, which links it to your Beezi account.
+- **The `usage-check` setting is gone** — so is the small paid request it made.
+- **The status line records nothing** — it only draws your status line, Beezi's default line or the badge.
+- **New versions show up mid-session** — the Beezi card checks for a newer plugin at most once an hour while you work, not only when a session starts, so a release appears without opening a new session.
+
+### Fixed
+- **Plan limits for desktop app users** — the desktop app can't sign in with a setup token, so it always reads the stored Claude sign-in. That sign-in is the one the `claude` terminal command saves, and the desktop app never renews it. Beezi still uses it while it is valid, and now reads with the desktop app's own sign-in when that one has expired or is missing.
+- **Same Claude account only** — Beezi uses the desktop app's sign-in only when it belongs to the same Claude account as your session. If it belongs to another account, Beezi skips that reading.
+- **Until the session ends** — Beezi uses the sign-in the desktop app started the session with. If a very long session outlives it, Beezi records no limits until your next session starts.
+- **macOS and Windows** — the desktop app fix works on both. On Windows, Beezi reads the desktop app's sign-in with one short PowerShell run, only when the terminal sign-in has expired or is missing.
+- **Old queued readings** — readings left queued by 0.46.8 that carry only an account id are dropped at upgrade instead of sent.
+- **No lost reports on Windows** — when two Beezi hooks saved the same report at the same moment, Windows could refuse one of the saves and that report was lost. Beezi now waits a moment and saves it again.
+
 ## 0.46.10 (2026-11-26) — "De-identified data" wording
 
 ### Improved

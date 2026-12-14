@@ -52,9 +52,9 @@ function writeUpdateCheck(state, deps = {}) {
 
 // Keyed on time ALONE, and that is safe only because the record holds the remote FACTS and never
 // a verdict: an update the user has since installed is caught by re-comparing on read.
-function isFresh(cached, nowMs) {
+function isFresh(cached, nowMs, field = 'checkedAt') {
   if (cached == null) return false;
-  const at = Date.parse(cached.checkedAt == null ? '' : cached.checkedAt);
+  const at = Date.parse(cached[field] == null ? '' : cached[field]);
   if (Number.isNaN(at)) return false;
   // Second clause: a stamp from the future is a clock change, not a fresh reading.
   return nowMs - at <= FRESH_MS && at <= nowMs;
@@ -146,6 +146,20 @@ export async function fetchLatest(deps = {}) {
   } catch {
     return { local: null, record: null, stale: false };
   }
+}
+
+// The card's hourly re-check. A failed fetch stamps attemptedAt, so an offline machine also tries
+// once an hour, and keeps the last known reading. Never throws.
+export async function refreshUpdateCheck(deps = {}) {
+  try {
+    const local = readLocalPlugin(deps);
+    if (local == null) return;
+    const now = deps.now == null ? new Date() : deps.now;
+    const record = readUpdateCheck(deps);
+    if (isFresh(record, now.getTime()) || isFresh(record, now.getTime(), 'attemptedAt')) return;
+    if (await fetchRemote(local.name, now.toISOString(), deps) != null) return;
+    writeUpdateCheck({ ...record, attemptedAt: now.toISOString() }, deps);
+  } catch { /* best-effort */ }
 }
 
 // The one-line nudge, or null when there is nothing to say. Best-effort by contract: never throws.

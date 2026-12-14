@@ -5,6 +5,9 @@
 // never dump `fetch failed`, `ENOENT: no such file …`, or a JSON-parse stack at the user.
 // The raw text stays reachable behind BEEZI_DEBUG for troubleshooting.
 
+import { debugActive } from './debug-setting.mjs';
+import { redactMessage } from './debug-log.mjs';
+
 export class UserError extends Error {
   constructor(message) {
     super(message);
@@ -51,7 +54,7 @@ function isBadJson(error) {
     || /\bJSON\b/i.test(String(error == null || error.message == null ? '' : error.message));
 }
 
-export function friendlyMessage(error, { env = process.env } = {}) {
+export function friendlyMessage(error, { env = process.env, debug = debugActive() } = {}) {
   if (error != null && error.userFacing) return error.message;
 
   if (isTimeout(error)) {
@@ -73,6 +76,6 @@ export function friendlyMessage(error, { env = process.env } = {}) {
 
   const message = error == null ? undefined : error.message;
   const raw = String(message == null ? (error == null ? '' : error) : message).trim();
-  if (env != null && env.BEEZI_DEBUG && raw) return `Something went wrong: ${raw}`;
+  if (((env != null && env.BEEZI_DEBUG) || debug) && raw) return `Something went wrong: ${redactMessage(raw)}`;
   return 'Something went wrong. Re-run with BEEZI_DEBUG=1 to see details.';
 }

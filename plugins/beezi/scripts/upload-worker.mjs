@@ -1,5 +1,6 @@
 import { runUploadWorker, writeUploadStatus, workerExitStatus } from '../lib/upload-worker.mjs';
 import { exitClean } from '../lib/shutdown.mjs';
+import { logDebug } from '../lib/debug-log.mjs';
 
 // The background uploader, started by scripts/upload-launcher.mjs. Detached and unwatched: every
 // path out of here ends in an exit, including the ones nobody planned.
@@ -26,7 +27,9 @@ function finish(code, outcome) {
   clearTimeout(watchdog);
   if (outcome != null) {
     // workerExitStatus sets retryAfterAt for `crash` and `watchdog`, so the gate backs off.
-    try { writeUploadStatus(workerExitStatus(outcome, Date.now())); } catch { /* best-effort */ }
+    const status = workerExitStatus(outcome, Date.now());
+    logDebug({ kind: 'upload', outcome, retryAfterAt: status.retryAfterAt });
+    try { writeUploadStatus(status); } catch { /* best-effort */ }
   }
   if (lock != null) {
     try { lock.release(); } catch { /* best-effort: a leaked lock self-heals after LOCK_STALE_MS */ }

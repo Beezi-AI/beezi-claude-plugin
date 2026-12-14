@@ -10,7 +10,6 @@ import { postSessionError as _postSessionError } from './session-error-report.mj
 import { postSessionTimeline as _postSessionTimeline } from './session-timeline.mjs';
 import { maybePostUsageSnapshot as _maybePostUsageSnapshot } from './usage-snapshot-report.mjs';
 import { getAuthentication as _getAuthentication } from './token.mjs';
-import { oauthTokenEnvWithOsProbe } from './claude-settings-env.mjs';
 
 // Sends one account's outbox (lib/outbox.mjs): session errors, session timelines and the usage
 // snapshot the hooks wrote instead of posting. Runs in the upload worker only, with the token the
@@ -22,6 +21,9 @@ import { oauthTokenEnvWithOsProbe } from './claude-settings-env.mjs';
 //   4xx other than 401/408/429           → dropped (refused for good), removed
 //   401                                  → one forced token renewal per call, resend; still 401 → kept
 //   408, 429, 5xx, network, no token     → kept
+//   already-sent, no-utilization         → sent, removed
+//   missing-fields                       → dropped, removed
+//   any other reason                     → kept
 // A 401, 408 or 429 never deletes an item.
 
 // The longest one POST may take (postJson's default timeout), as checkpoint's POST_BUDGET_MS.
@@ -53,11 +55,7 @@ function targetsOf(item) {
   return item.targets.filter((t) => t === null || (typeof t === 'string' && t !== ''));
 }
 
-// deliverOutbox(session, deps) -> { sent, dropped, failed, drainTargets }
-// `drainTargets` are the snapshot target clones (current token) of every snapshot this call
-// claimed, delivered or not. The caller drains the statusline backlog once across all accounts' targets: a drain
-// clears a row once every recipient it was given settled it, so a per-account drain would clear
-// rows the next account never received.
+// deliverOutbox(session, deps) -> { sent, dropped, failed }
 export async function deliverOutbox(session, deps = {}) {
   const listOutbox = deps.listOutbox == null ? _listOutbox : deps.listOutbox;
   const claimOutbox = deps.claimOutbox == null ? _claimOutbox : deps.claimOutbox;
@@ -73,21 +71,7 @@ export async function deliverOutbox(session, deps = {}) {
   const fetchImpl = deps.fetchImpl;
   const pastDeadline = () => deadline != null && now() + postBudgetMs > deadline;
 
-  // The env snapshot posts stamp their identity with: resolved at most once, and only when a
-  // snapshot is actually sent (the OS probe may start a process). Never read from or written to
-  // a file. The worker passes its own once-per-run getter.
-  let envResolved = false;
-  let envValue = null;
-  const getEnv = () => {
-    if (deps.getEnv != null) return deps.getEnv();
-    if (!envResolved) {
-      envValue = deps.env == null ? oauthTokenEnvWithOsProbe(process.env) : deps.env;
-      envResolved = true;
-    }
-    return envValue;
-  };
-
-  const result = { sent: 0, dropped: 0, failed: 0, drainTargets: [] };
+  const result = { sent: 0, dropped: 0, failed: 0 };
   if (session == null || session.key == null) return result;
   const items = listOutbox(session.key);
   // Nothing can be sent without a token: leave every item where it is, unclaimed.
@@ -138,7 +122,6 @@ export async function deliverOutbox(session, deps = {}) {
   // the item: the rest would most likely time out the same way, and the whole item is kept.
   const postSamples = async (targets, samples) => {
     if (targets.length === 0 || samples.length === 0) return 'sent';
-    const env = getEnv();
     let anySent = false;
     let anyDropped = false;
     for (const tenantId of targets) {
@@ -146,7 +129,7 @@ export async function deliverOutbox(session, deps = {}) {
         if (pastDeadline()) return 'retry';
         const verdict = await send((s) => maybePostUsageSnapshot(
           Object.assign({}, s, { tenantId }),
-          { env, utilization: sample, fetchImpl },
+          { utilization: sample, fetchImpl },
         ));
         if (verdict === 'retry') return 'retry';
         if (verdict === 'sent') anySent = true;
@@ -154,17 +137,6 @@ export async function deliverOutbox(session, deps = {}) {
       }
     }
     return anyDropped && !anySent ? 'dropped' : 'sent';
-  };
-
-  // The targets join the drain whatever this item's outcome, as runCheckpoint drained to every
-  // sender: leaving out an account whose snapshot failed would let the others settle, and so
-  // clear, rows it never received. The drain's own settle rule keeps rows a failing recipient
-  // did not take. Built after the posts, so a renewed token is used.
-  const sendSnapshot = async (item) => {
-    const targets = targetsOf(item);
-    const verdict = await postSamples(targets, samplesOf(item));
-    for (const tenantId of targets) result.drainTargets.push(Object.assign({}, current, { tenantId }));
-    return verdict;
   };
 
   // An undelivered snapshot merges into a newer snapshot.json rather than being dropped by it
@@ -186,7 +158,7 @@ export async function deliverOutbox(session, deps = {}) {
 
     let verdict;
     if (item.kind === OUTBOX_KINDS.SNAPSHOT) {
-      verdict = await sendSnapshot(item);
+      verdict = await postSamples(targetsOf(item), samplesOf(item));
     } else {
       const post = item.kind === OUTBOX_KINDS.ERROR ? postSessionError : postSessionTimeline;
       verdict = await send((s) => post(item.payload, Object.assign({}, s, { tenantId: item.tenantId }), { fetchImpl }));

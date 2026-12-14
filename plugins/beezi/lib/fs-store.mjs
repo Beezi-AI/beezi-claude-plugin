@@ -77,6 +77,25 @@ export function readJsonSalvaged(filePath) {
 // processes with no lock between them, and parallel SubagentStop hooks fire together, so two
 // writers landing on one queue/<segmentId>.json is routine rather than exotic. The wreckage
 // never parsed, flushQueue skipped it on every pass, and those analytics were lost in silence.
+// Windows refuses a rename onto a file another process is renaming onto at the same moment
+// (EPERM / EACCES / EBUSY) where POSIX replaces it atomically. The clash clears within a few
+// milliseconds, so retry briefly before giving up the write. Windows only, and short: elsewhere
+// these codes are a real refusal, and a file that stays locked must not stall the hook.
+const RENAME_RETRY_MS = 200;
+const RENAME_BUSY = ['EPERM', 'EACCES', 'EBUSY'];
+function renameOver(tmp, filePath) {
+  const until = Date.now() + RENAME_RETRY_MS;
+  for (;;) {
+    try {
+      fs.renameSync(tmp, filePath);
+      return;
+    } catch (error) {
+      if (process.platform !== 'win32' || RENAME_BUSY.indexOf(error.code) < 0 || Date.now() > until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+}
+
 export function writeJsonSecure(filePath, obj, { dirMode = 0o700 } = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: dirMode });
   // pid + random: two processes must never pick the same temp name, or they would corrupt the
@@ -91,7 +110,7 @@ export function writeJsonSecure(filePath, obj, { dirMode = 0o700 } = {}) {
     } catch {
       /* no-op on Windows */
     }
-    fs.renameSync(tmp, filePath);
+    renameOver(tmp, filePath);
   } catch (error) {
     // Never leave a half-written temp behind for prune to trip over.
     try {

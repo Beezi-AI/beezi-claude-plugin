@@ -2,6 +2,7 @@ import { recordIssue as _recordIssue, setCurrentSource } from './telemetry.mjs';
 import { exitClean as _exitClean } from './shutdown.mjs';
 import { DIAGNOSTIC_CODES } from './telemetry-codes.mjs';
 import { maybeSpawnDiagnostics as _maybeSpawnDiagnostics } from './diagnostics-trigger.mjs';
+import { logDebug as _logDebug } from './debug-log.mjs';
 
 // Loads a hook's implementation module AFTER the recorder is live, so a module that throws on
 // import — a syntax error, a missing dependency, a half-written file after an upgrade — is
@@ -30,6 +31,7 @@ export async function runHook(source, fn, deps = {}) {
   const onResult = deps.onResult == null ? () => {} : deps.onResult;
   const maybeSpawnDiagnostics = deps.maybeSpawnDiagnostics == null
     ? _maybeSpawnDiagnostics : deps.maybeSpawnDiagnostics;
+  const logDebug = deps.logDebug == null ? _logDebug : deps.logDebug;
 
   const onRejection = (reason) => {
     try {
@@ -48,13 +50,17 @@ export async function runHook(source, fn, deps = {}) {
   // Startup: whatever an earlier hook left undelivered goes out now, with no token involved.
   try { maybeSpawnDiagnostics(); } catch { /* never */ }
 
+  const entry = { kind: 'hook', source, outcome: 'ok' };
+  const started = Date.now();
   try {
     onResult(await fn());
   } catch (error) {
+    Object.assign(entry, { outcome: 'crash', error: error instanceof Error ? error.message : String(error) });
     try {
       recordIssue({ code: DIAGNOSTIC_CODES.HOOK_CRASH, source, error });
     } catch { /* never */ }
   } finally {
+    logDebug({ ...entry, ms: Date.now() - started });
     // Completion: the crash this hook just recorded is deliverable immediately, unless the
     // startup attempt already claimed the window.
     try { maybeSpawnDiagnostics(); } catch { /* never */ }

@@ -9,9 +9,12 @@ import { isTelemetryGranted } from './telemetry-consent.mjs';
 import { isKnownCode, isKnownSource, DIAGNOSTIC_SOURCES } from './telemetry-codes.mjs';
 import { isKnownAuthState, isKnownAuthReason } from './auth-state.mjs';
 import { currentInstallationId } from './installation-id.mjs';
+import { logDebug as _logDebug } from './debug-log.mjs';
 
 const PLUGIN_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_PENDING = 200;
+const DEBUG_STACK_FRAMES = 5;
+const STACK_FRAME = /^\s*at\s/;
 
 // Structured vocabularies have a shape; prose does not. Anything that fails these patterns is
 // dropped rather than truncated, because a truncated sentence is still a sentence.
@@ -47,7 +50,7 @@ function installationIdOrNull() {
   try { return currentInstallationId(); } catch { return null; }
 }
 
-function pluginVersion() {
+export function pluginVersion() {
   const pkg = readJson(path.join(PLUGIN_ROOT, 'package.json'));
   return pkg == null || typeof pkg.version !== 'string' ? 'unknown' : pkg.version;
 }
@@ -60,7 +63,7 @@ export function siteFrom(error, pluginRoot = PLUGIN_ROOT) {
   for (const line of stack.split('\n')) {
     // Sites come from stack frames, never the message line — a message can contain anything,
     // including something that looks like a path plus a line:col.
-    if (!/^\s*at\s/.test(line)) continue;
+    if (!STACK_FRAME.test(line)) continue;
     const index = line.indexOf(pluginRoot);
     if (index === -1) continue;
     // Anchored to the start of the slice (which is already proven to begin with pluginRoot) and
@@ -77,6 +80,16 @@ export function siteFrom(error, pluginRoot = PLUGIN_ROOT) {
   return null;
 }
 
+// The local debug log only: message and first frames, which never reach the telemetry record.
+function debugIssue(error) {
+  if (error == null) return { message: null, stack: [] };
+  const stack = typeof error.stack === 'string' ? error.stack.split('\n').filter((line) => STACK_FRAME.test(line)) : [];
+  return {
+    message: error.message == null ? String(error) : String(error.message),
+    stack: stack.slice(0, DEBUG_STACK_FRAMES).map((line) => line.trim()),
+  };
+}
+
 // Structured fields only. There is deliberately no branch that can put error.message,
 // a stack, or any caller-supplied string into the record.
 export function recordIssue({ code, source, error, httpStatus, authState, reason } = {}, deps = {}) {
@@ -85,6 +98,12 @@ export function recordIssue({ code, source, error, httpStatus, authState, reason
     // A call site that does not know its own source (fs-store, token) falls back to the source
     // hook-runner published for the hook currently in flight, then to a neutral default.
     const effectiveSource = source == null ? (currentSource == null ? DIAGNOSTIC_SOURCES.UNKNOWN : currentSource) : source;
+    // Before the code and consent gates: the local log sees every issue, recorded or not.
+    try {
+      (deps.logDebug == null ? _logDebug : deps.logDebug)({
+        kind: 'error', code, source: effectiveSource, httpStatus, authState, reason, ...debugIssue(error),
+      });
+    } catch { /* logging only observes */ }
     if (!isKnownCode(code) || !isKnownSource(effectiveSource)) return false;
     if (!isTelemetryGranted()) return false;
 

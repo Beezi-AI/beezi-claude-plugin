@@ -4,7 +4,7 @@
 // no `statusLine` at all has nothing to chain — and since Claude Code treats an absent setting as
 // "disabled", printing nothing would leave them with a configured status line that renders empty.
 // So we render the one thing this plugin is uniquely placed to show: how close the account is to
-// its plan ceilings. Set BEEZI_STATUSLINE_SILENT=1 for capture with no display.
+// its plan ceilings. Set BEEZI_STATUSLINE_SILENT=1 to print nothing.
 //
 // Every field here is optional by contract — the docs warn that context and rate-limit values are
 // null early in a session and absent outside subscription billing — so each segment is dropped

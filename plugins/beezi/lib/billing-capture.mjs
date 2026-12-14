@@ -282,8 +282,9 @@ export function shouldKeepExisting(freshConfig, existingConfig, options = {}) {
   if (freshConfig.planSource === 'unresolved' && existingConfig.planSource === 'key_resolution') return true;
   // A record that belongs to a KEY must not be overwritten by a capture that could not see one.
   //
-  // Without this the reset undoes itself. When the token is exported from a shell profile it is
-  // invisible to all three env tiers, so the weekly heartbeat spawns the CLI with no token, gets
+  // Without this the reset undoes itself. When the token is invisible to every env tier (a shell
+  // export on Windows, where the process-env tier has no probe), the weekly heartbeat spawns the
+  // CLI with no token, gets
   // `authMethod:'claude.ai'` describing the previous interactive login, and builds a fresh
   // `claude_login` capture carrying that account's plan. Nothing above stops it — the fresh record
   // is not 'unresolved', and the existing one is not selfReported — so learnedPlan() would make it
@@ -409,7 +410,7 @@ function sameAnchor(stored, current) {
 // This is now the SLOW path only. A real transition — the env token appearing or disappearing —
 // fires immediately through envKeyStateChanged below, so the window no longer decides how fast a
 // user's auth-mode change is noticed; it only bounds how often an unconfirmable DISAGREEMENT (a
-// token exported from a shell profile, invisible to every env tier) is re-asked. That is what
+// token invisible to every env tier, a shell export on Windows) is re-asked. That is what
 // makes an hour affordable where six were not.
 const AUTH_MODE_RECHECK_MS = 60 * 60 * 1000;
 
@@ -462,7 +463,7 @@ function authModeReverted(existing, tokenAnchor) {
   // this restores that protection rather than adding a new rule.
   //
   // It has to be here rather than at the reconcile because confirmsInteractiveLogin cannot tell a
-  // real migration from a token exported out of every env tier — the honest limit written out
+  // real migration from a token no env tier can see (a Windows shell export) — the honest limit written out
   // below. Guessing wrong is permanent on a declared record: isStale() never re-asks one, so the
   // user's own answer would be gone with nothing left to restore it. An account SWITCH still
   // overrides, through anchorChanged, where the record demonstrably describes someone else.
@@ -486,7 +487,7 @@ function authModeReverted(existing, tokenAnchor) {
 // The transition itself, as opposed to authModeSwitched/authModeReverted, which report a
 // DISAGREEMENT between the record and the env. The difference decides the rate limit: a
 // disagreement stays true for as long as the machine cannot confirm it — the shell-profile token
-// is invisible to every env tier, so its predicate never goes false — and re-asking it every
+// is invisible to every env tier on Windows, so its predicate never goes false — and re-asking it every
 // session would spawn `claude auth status` forever. A flip is true exactly once, on the session
 // that observes it, because every write stamps the state it saw. So it needs no window at all, and
 // a user who switches auth mode and restarts is told on that restart.
@@ -508,9 +509,9 @@ function envKeyStateChanged(existing, present) {
 // worthless here, since under setup-token auth that profile describes whoever logged in last.
 // `oauth_token` does not count either: it says a token IS in force.
 //
-// HONEST LIMIT, stated because no code can close it: a token exported from a shell profile is
-// invisible to all three env tiers, and Claude Code scrubs it from the hooks it spawns — so `claude
-// auth status` answers `claude.ai` for the previous login and looks exactly like a real migration.
+// HONEST LIMIT, stated because no code can close it: on Windows a token exported from a shell profile
+// is invisible to every env tier (macOS and Linux read it from the claude process's launch env), and
+// Claude Code scrubs it from the hooks it spawns — so `claude auth status` answers `claude.ai` for the previous login and looks exactly like a real migration.
 // Locally the two are indistinguishable. The reconcile therefore SURFACES the change rather than
 // making it silently, so a machine that guessed wrong is one /beezi:refresh from being corrected.
 function confirmsInteractiveLogin(sub) {
@@ -705,8 +706,8 @@ export function reconcileBillingConfig(deps = {}, options = {}) {
     // key_resolution plan. Identity there IS the fingerprint, and both token transitions have
     // their own clauses below.
     //
-    // Keyed off the RECORD first, and that ordering is load-bearing: a token exported from a shell
-    // profile is invisible to every env tier (the honest limit documented on
+    // Keyed off the RECORD first, and that ordering is load-bearing: a token no env tier can see
+    // (a shell export on Windows; the honest limit documented on
     // confirmsInteractiveLogin), so an env check alone would leave exactly those machines exposed.
     const identityComparable = existing != null
       && !isKeyScoped(existing)
@@ -755,7 +756,7 @@ export function reconcileBillingConfig(deps = {}, options = {}) {
       // scrubs CLAUDE_CODE_OAUTH_TOKEN from every child it spawns), so the CLI is asked without the
       // token, answers authMethod:"claude.ai", and the previous login's plan is captured as fact —
       // exactly the bug the oauth_token branch below exists to prevent. The reconcile's env has been
-      // through all three tiers; the resolver must judge by the same one.
+      // through every tier; the resolver must judge by the same one.
       try { sub = resolveSubscription({ env }); } catch { sub = null; }
       const currentAnchor = sub != null && sub.anchor != null ? sub.anchor : fileAnchor;
       // The transition counts as a switch ONLY once the CLI has confirmed it. `planSource

@@ -18,16 +18,17 @@
 // an anonymous one when it points at nothing.
 //
 // The danger is therefore the check-in that is NOT fingerprint-only. Send a uuid or an email
-// alongside — which happens whenever the token is invisible to this plugin, since the suppression
+// alongside — which happens whenever the token is invisible to this plugin (a shell export on Windows), since the suppression
 // below is what withholds them — and the server resolves that identity to an account and fills the
 // credential's binding with it. Bindings are filled but never moved, so a key bound that way to the
 // wrong person's account stays there. That is not a hypothetical; it is why the suppression exists.
 //
 // Consequences worth knowing here:
-//   - Rotating the token mints a new credential and therefore a new account row. Only a later
-//     check-in that reports a real accountUuid alongside the same fingerprint merges them.
+//   - Rotating the token mints a new credential and therefore a new account row. A later check-in
+//     with a real accountUuid does NOT absorb it (the portal's automatic absorb covers only
+//     email-only provisional rows); only a manual link in the portal folds it into a real account.
 //   - A user who belongs to several vendor accounts gets the most recently active one. There is no
-//     client-side signal that could do better: the usage cache's own accountUuid comes from the
+//     client-side signal that could do better: a usage reading's own accountUuid comes from the
 //     same stale file.
 //
 // SERVER FLOOR: this requires the API's Case C, the credential-anchored account
@@ -127,7 +128,7 @@ export function resolveKeyFingerprint(billingConfig, env = process.env) {
 // writeback stamps a fingerprint, while a record whose key was captured through the anchor alone
 // carries only the `oauth_key` anchor. Unlike hasKeyIdentity this reads the RECORD, which is what
 // still knows about a key the env cannot see (a token exported from a shell profile is invisible to
-// every env tier). Lives here, in the leaf, so the hot-path identity stamp can ask it without
+// every env tier on Windows). Lives here, in the leaf, so the hot-path identity stamp can ask it without
 // importing the capture module.
 export function isKeyScoped(config) {
   if (config == null) return false;

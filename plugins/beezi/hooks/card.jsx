@@ -1,5 +1,5 @@
 // The startup card: Beezi's sign-in and where this folder's sessions go, drawn in the band above the prompt.
-import { LOGO_LINES, changeTarget, dotColor, optionsFor, placeLine, placeText, question, updateSteps, updateText, uploadBar, versionText } from '../lib/card-view.mjs';
+import { LOGO_LINES, changeTarget, debugEventLine, debugRouteLines, debugSnapshotLines, dotColor, optionsFor, placeLine, placeText, question, updateSteps, updateText, uploadBar, versionText } from '../lib/card-view.mjs';
 import { finishingText, isFinishing, spinnerFrame } from '../lib/upload-phase.mjs';
 
 const VIOLET = '#8F75F8';
@@ -16,6 +16,10 @@ const REFRESH_MS = 60_000;
 // Mirrors isLive's limit in lib/upload-progress.mjs, which needs Node and so can't load here.
 const STALE_MS = 120_000;
 const NOT_AUTHORIZED = 'Not authorized · run /beezi:login';
+const DEBUG_MS = 2000;
+// The Debug screen's border, header and button rows, which its snapshot, route and event lines share the band with.
+const DEBUG_CHROME_ROWS = 4;
+const DEBUG_FAILED = "Beezi: debug data didn't load.";
 
 // Module variables, not $.state: variants rename the plugin, and state refs must name it literally.
 let facts = null;
@@ -29,6 +33,8 @@ let tick = 0;
 // The folder the card loads for; null where no card draws.
 let cardCwd = null;
 let refresher = null;
+let debugData = null;
+let debugTimer = null;
 
 // A $ method an older engine lacks (the desktop app's has no process.hookEnv) gives the fallback instead of throwing.
 async function guard(call, fallback) {
@@ -192,8 +198,55 @@ async function hide($) {
 }
 
 function show($, next) {
+  if (next.mode !== 'debug') stopDebug();
   view = next;
   return redraw($);
+}
+
+function stopDebug() {
+  if (debugTimer != null) debugTimer.cancel();
+  debugTimer = null;
+}
+
+// Runs scripts/debug.mjs and parses its one JSON line, or null when it fails.
+async function runDebug($, args) {
+  if (facts == null) return null;
+  const ran = await guard(() => runNode($, facts.cwd, [`${$.plugin.root}/scripts/debug.mjs`, ...args]), null);
+  return ran != null && ran.exitCode === 0 ? parseFacts(ran.stdout) : null;
+}
+
+async function loadDebug($, isQuiet) {
+  if (view.mode !== 'debug') return;
+  const asked = view;
+  const args = ['facts', '--offset', String(asked.offset), ...(asked.errorsOnly ? ['--errors'] : [])];
+  const loaded = await runDebug($, args);
+  if (view !== asked) return;
+  if (loaded == null || loaded.snapshot == null) {
+    if (!isQuiet) await guard(() => $.ui.toast(DEBUG_FAILED));
+    return;
+  }
+  debugData = loaded;
+  await redraw($);
+}
+
+async function openDebug($, next) {
+  if (view.mode !== 'debug') debugData = null;
+  view = next;
+  if (debugTimer == null) {
+    try {
+      debugTimer = $.clock.every(DEBUG_MS, () => void guard(() => loadDebug($, true)));
+    } catch {
+      debugTimer = null;
+    }
+  }
+  await redraw($);
+  await loadDebug($, false);
+}
+
+async function debugAction($, command) {
+  const done = await runDebug($, [command]);
+  await guard(() => $.ui.toast(done == null ? DEBUG_FAILED : `Beezi: ${done.message}`));
+  await loadDebug($, true);
 }
 
 export const register = (on) => {
@@ -203,6 +256,7 @@ export const register = (on) => {
     uploads = [];
     tick = 0;
     stopPolling();
+    stopDebug();
     if (refresher != null) refresher.cancel();
     refresher = null;
     cardCwd = null;
@@ -230,6 +284,7 @@ export const register = (on) => {
   on('session.end', async ($, e, next) => {
     const ended = await next(e);
     if (e.reason === 'clear') {
+      stopDebug();
       view = CARD;
       reload($);
     }
@@ -284,6 +339,7 @@ export const register = (on) => {
                 {a.anonymized && <Text dimColor>· de-identified</Text>}
               </Box>
             ))}
+            {facts.debug && <Text color="warning">· debug</Text>}
             <Button key="open" label="details" hotkey="0" plain dimColor onPress={() => show($, CARD)} />
           </Box>
           {rows}
@@ -353,6 +409,51 @@ export const register = (on) => {
       );
     }
 
+    if (view.mode === 'debug') {
+      const room = Math.max(0, e.props.maxRows - DEBUG_CHROME_ROWS);
+      const snapshot = debugData == null ? [] : debugSnapshotLines(debugData.snapshot).slice(0, room);
+      const routes = debugRouteLines(facts.accounts).slice(0, room - snapshot.length);
+      const events = debugData == null ? [] : debugData.events.slice(0, room - snapshot.length - routes.length).map(debugEventLine);
+      // Pages by the events drawn, so a short band skips none of them.
+      const page = Math.max(1, events.length);
+      const hasOlder = debugData != null && view.offset + page < debugData.total;
+      return (
+        <Box borderStyle="round" borderColor={VIOLET} paddingX={1} gap={2}>
+          {logo}
+          <Box flexDirection="column">
+            <Box gap={1}>
+              <Text weight="bold" color={VIOLET}>Beezi</Text>
+              <Text color="warning">debug</Text>
+            </Box>
+            {snapshot.map((line) => <Text>{line}</Text>)}
+            {routes.map((line) => <Text>{line}</Text>)}
+            {events.map((line) => <Text dimColor>{line}</Text>)}
+            <Box gap={2}>
+              <Button
+                key="debug-older"
+                label={hasOlder ? 'Older events' : 'Newest events'}
+                hotkey="1"
+                plain
+                onPress={() => openDebug($, { ...view, offset: hasOlder ? view.offset + page : 0 })}
+              />
+              <Button
+                key="debug-errors"
+                label={view.errorsOnly ? 'Errors only ✓' : 'Errors only'}
+                hotkey="2"
+                plain
+                onPress={() => openDebug($, { ...view, offset: 0, errorsOnly: !view.errorsOnly })}
+              />
+              <Button key="debug-upload" label="Upload now" hotkey="3" plain onPress={() => debugAction($, 'upload')} />
+              <Button key="debug-check" label="Check for update now" hotkey="4" plain onPress={() => debugAction($, 'check-update')} />
+              <Button key="debug-report" label="Save report" hotkey="5" plain onPress={() => debugAction($, 'report')} />
+              <Button key="debug-clear" label="Clear log" hotkey="6" plain onPress={() => debugAction($, 'clear')} />
+              <Button key="debug-back" label="Back" hotkey="0" plain dimColor onPress={() => show($, CARD)} />
+            </Box>
+          </Box>
+        </Box>
+      );
+    }
+
     if (view.mode === 'confirm-hide') {
       return (
         <Box borderStyle="round" borderColor={VIOLET} paddingX={1} gap={2}>
@@ -386,6 +487,7 @@ export const register = (on) => {
               ? <Text color="warning">{NOT_AUTHORIZED}</Text>
               : <Text dimColor>{single != null ? single.label : `${facts.accounts.length} accounts`}</Text>}
             {version != null && <Text dimColor>{version}</Text>}
+            {facts.debug && <Text color="warning">debug</Text>}
             {update != null && <Text color="warning">· {update}</Text>}
           </Box>
           {facts.accounts.map((a) => (
@@ -411,6 +513,7 @@ export const register = (on) => {
             <Button key="collapse" label="Collapse" hotkey="2" plain dimColor onPress={() => show($, STRIP)} />
             <Button key="hide" label="Hide" hotkey="3" plain dimColor onPress={() => show($, CONFIRM_HIDE)} />
             {update != null && <Button key="update" label="How to update" hotkey="4" plain onPress={() => show($, UPDATE)} />}
+            {facts.debug && <Button key="debug" label="Debug" hotkey="5" plain dimColor onPress={() => openDebug($, { mode: 'debug', account: null, offset: 0, errorsOnly: false })} />}
           </Box>
         </Box>
       </Box>

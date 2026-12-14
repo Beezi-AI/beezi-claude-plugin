@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { keyFingerprint } from './oauth-identity.mjs';
 import { osEnvOauthToken as _osEnvOauthToken } from './os-env-token.mjs';
+import { processEnvOauthToken as _processEnvOauthToken } from './process-env-token.mjs';
 
 // The SECOND documented home of CLAUDE_CODE_OAUTH_TOKEN.
 //
@@ -101,10 +102,11 @@ export function oauthTokenEnv(env = process.env, deps = {}) {
   return { ...env, CLAUDE_CODE_OAUTH_TOKEN: fromSettings };
 }
 
-// The same resolution as oauthTokenEnv, plus ONE tier at the very end: the OS-level persistent
-// environment (Windows' registry env, macOS' launchctl) via lib/os-env-token.mjs. Chain order is
-// process.env → user settings file → OS environment, weakest last, and every candidate passes the
-// same keyFingerprint gate.
+// The same resolution as oauthTokenEnv, plus two tiers at the end: the claude process's launch env
+// via lib/process-env-token.mjs (what claude itself authenticates with), then the OS-level
+// persistent environment (Windows' registry env, macOS' launchctl) via lib/os-env-token.mjs. Chain
+// order is process.env → user settings file → claude process env → OS environment, weakest last,
+// and every candidate passes the same keyFingerprint gate.
 //
 // It is a SEPARATE function on purpose. osEnvOauthToken may spawn subprocesses, and oauthTokenEnv
 // is reached through default parameters (`env = oauthTokenEnv(process.env)` in billing-config.mjs)
@@ -129,9 +131,14 @@ export function oauthTokenEnv(env = process.env, deps = {}) {
 export function oauthTokenEnvWithOsProbe(env = process.env, deps = {}) {
   const merged = oauthTokenEnv(env, deps);
   if (keyFingerprint(merged == null ? null : merged.CLAUDE_CODE_OAUTH_TOKEN) != null) return merged;
-  const probe = deps.osEnvOauthToken == null ? _osEnvOauthToken : deps.osEnvOauthToken;
+  // The claude process's own launch env, the only place a shell-profile export shows up.
+  const fromProcess = deps.processEnvOauthToken == null ? _processEnvOauthToken : deps.processEnvOauthToken;
   let found = null;
-  try { found = probe(); } catch { found = null; }
+  try { found = fromProcess(env); } catch { found = null; }
+  if (keyFingerprint(found) == null) {
+    const probe = deps.osEnvOauthToken == null ? _osEnvOauthToken : deps.osEnvOauthToken;
+    try { found = probe(); } catch { found = null; }
+  }
   if (keyFingerprint(found) == null) return env;
   return { ...env, CLAUDE_CODE_OAUTH_TOKEN: found };
 }

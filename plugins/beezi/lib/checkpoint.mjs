@@ -38,20 +38,17 @@ import { claudeMdLines } from './claude-md.mjs';
 import { allowsLiveFor, isLiveTrackingAllowed, isTenantDark, markTenantDark, markTrackingDisabled, readTrackingState } from './tracking.mjs';
 import { readUsageUtilization as _readUsageUtilization } from './usage-utilization.mjs';
 import { readClaudeAccount as _readClaudeAccount } from './claude-account.mjs';
-import { buildIdentityStamp } from './identity-stamp.mjs';
+import { buildIdentityStamp, recordOwnsIdentity } from './identity-stamp.mjs';
+import { hasOauthTokenIdentity } from './oauth-identity.mjs';
 import { oauthTokenEnvWithOsProbe } from './claude-settings-env.mjs';
-import {
-  maybePostUsageSnapshot as _maybePostUsageSnapshot,
-  drainStatuslineSnapshots as _drainStatuslineSnapshots,
-  markPendingStatuslineUsage,
-} from './usage-snapshot-report.mjs';
+import { maybePostUsageSnapshot as _maybePostUsageSnapshot } from './usage-snapshot-report.mjs';
 import { readSessionWorkspace, resolveTargets, tenantsOf, isMultiTenant, QUEUE_HOLD_MS } from './workspace.mjs';
 import { enqueue, enqueueHeld, unwrapQueueFile, releaseHeldFile } from './workspace-queue.mjs';
 import { parseQueueName, orderQueueFiles } from './queue-order.mjs';
 import { planBatches, BATCH_MAX_ITEMS, BATCH_MAX_BYTES } from './batch-plan.mjs';
 import { BATCH_POST_BUDGET_MS, readBatchResults, readBoundedJson } from './batch-upload.mjs';
 import { bindSessionRoutes, usesRules } from './workspace-rules.mjs';
-import { privateKinds, markPrivate, reportForWire, anonymizationFor, kindsOf, accountKinds } from './anonymization.mjs';
+import { privateKinds, markPrivate, reportForWire, anonymizationFor, kindsOf } from './anonymization.mjs';
 import {
   acquireOwnedLock as _acquireOwnedLock,
   checkpointLockName,
@@ -278,7 +275,7 @@ function detectTimezone() {
 // linked account rows (through accountRecipient, so no token and never the row's web-side
 // tenantId), reports go to the queue as always, and the API errors, the timeline and the usage
 // snapshot go to the outbox (lib/outbox.mjs) for the background uploader. No installation
-// binding, no snapshot POST, no statusline drain, and no inline fallback flush when the spawn
+// binding, no snapshot POST, and no inline fallback flush when the spawn
 // is refused: that flush would need the token this mode exists not to read. The result gains
 // `outboxed`, the number of outbox items written.
 //
@@ -427,7 +424,7 @@ async function checkpointBody(input, deps, options, gate) {
     if (policyGated && darkGated) return empty({ gated: true, reason: 'no-targets-or-dark' });
     return empty(policyGated ? { gated: true, reason: 'no-targets' } : { gated: true });
   }
-  // One clone per target; `senders` keeps tokenless ones so the snapshot drain waits for them.
+  // One clone per target; `senders` keeps tokenless ones, so the timeline waits for them and the snapshot item names them.
   const senders = [];
   for (const p of plans) for (const t of p.targets) senders.push({ ...p.session, tenantId: t });
   // Under localOnly every target gets its outbox items: enqueueing needs no token.
@@ -580,7 +577,8 @@ async function checkpointBody(input, deps, options, gate) {
   //
   // Why the probing variant: Claude Code 2.1.251 deletes CLAUDE_CODE_OAUTH_TOKEN from every child
   // environment it builds, so a hook never inherits it however the user set it — process.env alone
-  // cannot answer here. The chain is process.env → user settings file → OS persistent environment.
+  // cannot answer here. The chain is process.env → user settings file → the claude process's
+  // launch env → OS persistent environment (registry / launchctl).
   //
   // WHAT THIS COSTS, HONESTLY. This is the PostToolUse-Bash hook: a FRESH PROCESS on every Bash
   // tool call. os-env-token's cache is per process, so it amortizes nothing across calls — the
@@ -591,8 +589,9 @@ async function checkpointBody(input, deps, options, gate) {
   //   token present in User scope, one `reg query` hit ......... 38ms median (34.8-46.0, n=8)
   //   no token set, two `reg query` misses, no PowerShell ............... ~56ms
   //   PowerShell fallback, only when reg cannot execute at all .......... ~261ms
-  // (the previous no-token behaviour, which always spawned PowerShell, was ~316ms). macOS is one
-  // ~10ms `launchctl getenv`; Linux has no OS-level persistent env store and spawns nothing at all.
+  // (the previous no-token behaviour, which always spawned PowerShell, was ~316ms). Windows has no
+  // claude-process tier. macOS reads the claude process with one `ps` (cached per process), then
+  // one ~10ms `launchctl getenv`; Linux reads /proc/<CLAUDE_PID>/environ once and spawns nothing.
   //
   // The 38ms is the figure to trust for this call site: it was taken at the ENTRYPOINT, spawning
   // `node scripts/checkpoint.mjs` end to end (822ms with the probe firing vs 783ms with a token
@@ -611,21 +610,30 @@ async function checkpointBody(input, deps, options, gate) {
   //
   // An INJECTED deps.env is trusted verbatim — it describes a machine under test, and a
   // developer's own settings file (or registry) must not leak into it.
-  // Only the probe seam is forwarded, never the whole deps bag: os-env-token turns its own cache
+  // Only the probe seams are forwarded, never the whole deps bag: os-env-token turns its own cache
   // off when it sees an injected env/platform/run, and checkpoint's deps carry neither meaning.
   const env = deps.env == null
-    ? oauthTokenEnvWithOsProbe(process.env, { osEnvOauthToken: deps.osEnvOauthToken })
+    ? oauthTokenEnvWithOsProbe(process.env, {
+      osEnvOauthToken: deps.osEnvOauthToken,
+      processEnvOauthToken: deps.processEnvOauthToken,
+    })
     : deps.env;
   const billingFields = resolveBilling(billingConfig, env);
 
   // Subscription-usage stamp: account-level utilization correlated onto every payload of this
-  // checkpoint. Keys are omitted (not null) when unknown. usage_account_uuid is the CACHE's own
-  // account — after a switch it names the previous account until Claude Code refetches, which is
+  // checkpoint. Keys are omitted (not null) when unknown. usage_account_uuid is the reading's own
+  // account — after a switch it names the previous account until the next reading, which is
   // the truth about whose numbers these are; account_uuid is who is logged in NOW.
+  //
+  // Under a key the reading is treated as absent: readings are never taken under one, so a saved
+  // reading belongs to some other account on the same ~/.claude.
+  const keyInForce = hasOauthTokenIdentity(env) || recordOwnsIdentity(billingConfig);
   const readUtilization = deps.readUsageUtilization == null ? _readUsageUtilization : deps.readUsageUtilization;
   const readAccount = deps.readClaudeAccount == null ? _readClaudeAccount : deps.readClaudeAccount;
   let utilization = null;
-  try { utilization = readUtilization(); } catch { utilization = null; }
+  if (!keyInForce) {
+    try { utilization = readUtilization(); } catch { utilization = null; }
+  }
   let claudeAccount = null;
   try { claudeAccount = readAccount(); } catch { claudeAccount = null; }
   // Identity stamp: which vendor account this session runs under, in every shape it can prove —
@@ -634,10 +642,8 @@ async function checkpointBody(input, deps, options, gate) {
   // machine-wide billing.json, so a session that outlives an account switch keeps stamping its own.
   // The server's ingest links the session to its account with whichever arrives.
   //
-  // Built by the shared builder, NOT inline, because the usage-snapshot report has to send the
-  // identical stamp: it posts to a different route that resolves an account the same way, and two
-  // builders reading the same sources in a different order would land this machine's sessions and
-  // its limits data on two different accounts. See lib/identity-stamp.mjs.
+  // Built by lib/identity-stamp.mjs. Only the session report sends it: a usage snapshot carries
+  // the identity stored on its own reading.
   // `env` was resolved above the billing block so both readings share one answer — see there.
   const sessionIdentity = resolveSessionIdentity(
     state,
@@ -992,16 +998,9 @@ async function checkpointBody(input, deps, options, gate) {
     // Fleet utilization snapshot — deduped by (account, fetchedAt); best-effort like the
     // timeline. StopFailure also runs with emitTimeline, so a turn that died on a rate-limit
     // error still ships its snapshot — the moment it matters most.
-    // `env` is forwarded, not left to default: both callees build the same identity stamp this
-    // checkpoint's session reports carry, and the token behind it may live in Claude Code's
-    // settings file or the OS environment, where a bare process.env cannot see it. Without this
-    // the two would report different identities from the same machine, in the same second.
-    if (localOnly) {
+    if (localOnly && utilization) {
       // One snapshot item per account: its targets are that account's sender workspaces, and the
-      // sample is the usage reading this checkpoint already stamped. Written even without a
-      // sample: the targets are what carries the statusline drain to the worker.
-      // Status-line rows carry the kinds of the targets that hide accounts now, honored at send.
-      const hidesAccounts = accountKinds(kindMap);
+      // sample is the usage reading this checkpoint already stamped.
       const targetsByKey = new Map();
       for (const s of senders) {
         if (!targetsByKey.has(s.key)) targetsByKey.set(s.key, []);
@@ -1009,22 +1008,16 @@ async function checkpointBody(input, deps, options, gate) {
       }
       for (const [key, targets] of targetsByKey) {
         try {
-          enqueueOutbox(key, { kind: OUTBOX_KINDS.SNAPSHOT, tenantId: null, targets, ...(utilization ? { sample: utilization } : {}) });
+          enqueueOutbox(key, { kind: OUTBOX_KINDS.SNAPSHOT, tenantId: null, targets, sample: utilization });
           outboxed += 1;
         } catch { /* best-effort */ }
       }
-      // The worker drains the status-line rows later: mark them now.
-      try { markPendingStatuslineUsage(hidesAccounts); } catch { /* best-effort */ }
-    } else {
+    } else if (!localOnly && !keyInForce) {
       const postSnapshot = deps.maybePostUsageSnapshot == null ? _maybePostUsageSnapshot : deps.maybePostUsageSnapshot;
       // One after another: the per-account snapshot state is read-modify-write.
       for (const s of liveSenders) {
-        try { await postSnapshot(s, { fetchImpl, env }); } catch { /* best-effort */ }
+        try { await postSnapshot(s, { fetchImpl }); } catch { /* best-effort */ }
       }
-      // Live rate-limit rows the status line recorded between hooks — the observations no
-      // hook was running to see.
-      const drainSnapshots = deps.drainStatuslineSnapshots == null ? _drainStatuslineSnapshots : deps.drainStatuslineSnapshots;
-      try { await drainSnapshots(senders, { fetchImpl, env }); } catch { /* best-effort */ }
     }
   }
 

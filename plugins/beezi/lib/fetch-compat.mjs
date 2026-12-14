@@ -9,12 +9,41 @@
 // this shim could plausibly run under.
 import http from 'http';
 import https from 'https';
+import { logDebug, previewBody, redactUrl } from './debug-log.mjs';
+import { debugActive } from './debug-setting.mjs';
 
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export function resolveFetch() {
-  return typeof globalThis.fetch === 'function' ? globalThis.fetch : httpsFetch;
+  const base = typeof globalThis.fetch === 'function' ? globalThis.fetch : httpsFetch;
+  return debugActive() ? debugFetch(base) : base;
+}
+
+// Same call and result as fetchImpl; logs each request without its headers.
+export function debugFetch(fetchImpl, log = logDebug) {
+  return async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : (input && input.url) || String(input);
+    const method = init.method == null ? 'GET' : init.method;
+    const started = Date.now();
+    const record = (outcome) => {
+      try {
+        log({ kind: 'request', method, url: redactUrl(url), ...outcome(), ms: Date.now() - started, body: previewBody(init.body, url) });
+      } catch { /* logging only observes */ }
+    };
+    let res;
+    try {
+      res = await fetchImpl(input, init);
+    } catch (error) {
+      record(() => ({ error: error instanceof Error ? error.message : String(error) }));
+      throw error;
+    }
+    record(() => {
+      const length = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null;
+      return length == null ? { status: res.status } : { status: res.status, bytes: Number(length) };
+    });
+    return res;
+  };
 }
 
 export async function httpsFetch(url, init = {}) {

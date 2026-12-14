@@ -11,9 +11,10 @@ import { listProgress, isLive, progressPath, markReported } from '../lib/upload-
 import { barLine, doneLine } from '../lib/upload-progress-view.mjs';
 import { oneLine } from '../lib/one-line.mjs';
 import { SAFE_TENANT_ID } from '../lib/whoami.mjs';
-import { readLocalPlugin, readUpdateCheck, updateCommands } from '../lib/update-check.mjs';
+import { readLocalPlugin, readUpdateCheck, refreshUpdateCheck, updateCommands } from '../lib/update-check.mjs';
 import { isNewer } from '../lib/version-compare.mjs';
 import { cardEnabled } from '../lib/card-setting.mjs';
+import { debugEnabled } from '../lib/debug-setting.mjs';
 
 const ACCOUNT_KEY = /^[0-9a-f]{8}$/;
 const PLAIN_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -41,7 +42,7 @@ function updateFact(local, record) {
 
 export function cardFacts({
   rows, def, state, dir, ctx, readTracking = readTrackingState, list = listProgress, now = Date.now,
-  readLocal = readLocalPlugin, readCheck = readUpdateCheck, readCardEnabled = cardEnabled,
+  readLocal = readLocalPlugin, readCheck = readUpdateCheck, readCardEnabled = cardEnabled, readDebug = debugEnabled,
 }) {
   const place = placeOfDir(dir, ctx);
   const linked = rows.filter((row) => row.status == null || row.status === AccountStatus.LINKED);
@@ -80,6 +81,7 @@ export function cardFacts({
     version: local == null ? null : oneLine(local.version),
     update: updateFact(local, readCheck()),
     hidden: !readCardEnabled(),
+    debug: readDebug(),
   };
 }
 
@@ -92,6 +94,7 @@ async function main() {
   const state = currentSessionWorkspace(process.cwd());
   const dir = state != null && state.cwd != null ? state.cwd : process.cwd();
   const rows = await listAccounts();
+  await refreshUpdateCheck();
   process.stdout.write(JSON.stringify(cardFacts({ rows, def: await getDefaultKey(), state, dir, ctx: createRouteContext() })));
 }
 

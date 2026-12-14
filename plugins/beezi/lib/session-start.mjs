@@ -35,8 +35,6 @@ import {
 } from './tracking.mjs';
 import { workspacesAt } from './history-trigger.mjs';
 import { BillingSource, hasCustomGateway } from './billing.mjs';
-import { statuslineCaptureDetached as _statuslineCaptureDetached } from './statusline-install.mjs';
-import { takeDesktopUsageCheckNotice as _takeDesktopUsageCheckNotice } from './usage-check.mjs';
 import {
   readBillingConfig as _readBillingConfig,
   writeBillingConfig as _writeBillingConfig,
@@ -58,6 +56,7 @@ import { readSessionWorkspace, resolveReadTenant, expandTargets, isMultiTenant, 
 import { placeOfDir, routeOfSession } from './route-describe.mjs';
 import { buildBanner, liveOffNote } from './session-banner.mjs';
 import { cardEnabled } from './card-setting.mjs';
+import { applyPortalDevMode } from './debug-setting.mjs';
 
 // Only a new session or /clear asks about a place with no rule (workspace-prompt's ASK_SOURCES).
 const ASK_SOURCES = ['startup', 'clear'];
@@ -224,10 +223,6 @@ export async function runSessionStart(input, deps = {}) {
   const writeBillingConfig = deps.writeBillingConfig == null ? _writeBillingConfig : deps.writeBillingConfig;
   const isStale = deps.isStale == null ? _isStale : deps.isStale;
   const recordWhoamiImpl = deps.recordWhoamiImpl == null ? recordWhoami : deps.recordWhoamiImpl;
-  const statuslineCaptureDetached =
-    deps.statuslineCaptureDetached == null ? _statuslineCaptureDetached : deps.statuslineCaptureDetached;
-  const takeDesktopUsageCheckNotice =
-    deps.takeDesktopUsageCheckNotice == null ? _takeDesktopUsageCheckNotice : deps.takeDesktopUsageCheckNotice;
 
   // The plugin's own version check. Started BEFORE the credential store is touched (getAccessToken
   // may spawn `security` / `secret-tool` / PowerShell) and awaited only at the return points, so its
@@ -274,6 +269,7 @@ export async function runSessionStart(input, deps = {}) {
     return entries.length > 1 ? `Beezi (${s.email || s.key} · ${workspace})` : `Beezi (${workspace})`;
   };
   const warnings = [];
+  const devModes = [];
   const sessions = (await Promise.all(entries.map(async (row) => {
     const warn = (line) => { if (line) warnings.push(line.replace('Beezi:', `${label(row)}:`)); };
     let auth = row.token ? { authState: AUTH_STATES.READY, accessToken: row.token }
@@ -304,6 +300,7 @@ export async function runSessionStart(input, deps = {}) {
     }
     try { recordWhoamiImpl(session.key, probe.who, session.clientId); } catch { /* best-effort */ }
     if (probe.who != null) {
+      devModes.push(probe.who.devMode);
       const patch = {};
       for (const field of ['email', 'name', 'tenantId', 'tenantName', 'tenants', 'anonymization', 'pastSessions']) {
         if (probe.who[field] != null) patch[field] = probe.who[field];
@@ -313,21 +310,25 @@ export async function runSessionStart(input, deps = {}) {
     }
     return { ...session, tenantId: null };
   }))).filter(Boolean);
+  try { applyPortalDevMode(devModes); } catch { /* best-effort */ }
   if (sessions.length === 0) return append(stop(warnings.join('\n')), await updatePromise);
 
   // ONE env for the whole hook. Claude Code 2.1.251 deletes CLAUDE_CODE_OAUTH_TOKEN from every
   // child environment it builds, so this hook never inherits a setup token however the user set
-  // it: the answer has to be recovered, from the user settings file and then from the OS-level
-  // persistent environment. That recovery can spawn, so it is done exactly once here and handed to
+  // it: the answer has to be recovered, from the user settings file, then the claude process's
+  // launch env, then the OS-level persistent environment. That recovery can spawn, so it is done exactly once here and handed to
   // every consumer below (billing reconcile, account check-in, key status) rather than letting each
   // one re-resolve it off its own default parameter — which would also let them disagree.
   //
   // Deliberately below the token guards, not at the very top: a machine that is not linked, or
   // whose link was rejected, has already returned by here and never pays for the probe.
-  // Only the probe seam is forwarded, never the whole deps bag — os-env-token disables its own
+  // Only the probe seams are forwarded, never the whole deps bag — os-env-token disables its own
   // per-process cache the moment it sees an injected env/platform/run.
   const oauthEnv = deps.env == null
-    ? oauthTokenEnvWithOsProbe(process.env, { osEnvOauthToken: deps.osEnvOauthToken })
+    ? oauthTokenEnvWithOsProbe(process.env, {
+      osEnvOauthToken: deps.osEnvOauthToken,
+      processEnvOauthToken: deps.processEnvOauthToken,
+    })
     : deps.env;
 
   const trackingByKey = new Map(sessions.map((s) => [s.key, readTrackingState(s.key)]));
@@ -576,19 +577,6 @@ ${nudge}` : nudge;
     }
 
     }));
-
-    // The status-line wrapper is the only source of LIVE plan-usage readings, and it is a
-    // settings.json entry anything can overwrite. Silence here would read as "still tracking".
-    let detached = false;
-    try { detached = statuslineCaptureDetached(); } catch { /* best-effort */ }
-    if (detached) {
-      const nudge = 'Beezi: your status line no longer runs Beezi’s wrapper, so live plan-usage capture is off. Turn it back on with /beezi:settings statusline on.';
-      message = message ? `${message}\n${nudge}` : nudge;
-    }
-
-    let usageCheckNotice = null;
-    try { usageCheckNotice = takeDesktopUsageCheckNotice({ env: oauthEnv }); } catch { /* best-effort */ }
-    if (usageCheckNotice) message = message ? `${message}\n${usageCheckNotice}` : usageCheckNotice;
   }
 
   // Tracking-policy messages: tell a dark workspace it is dark, and point an audit workspace at

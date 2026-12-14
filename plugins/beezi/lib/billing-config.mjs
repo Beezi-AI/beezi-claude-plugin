@@ -1,4 +1,4 @@
-import { billingConfigFile, statuslineUsageFile } from './paths.mjs';
+import { billingConfigFile } from './paths.mjs';
 import { readJson, writeJsonSecure } from './fs-store.mjs';
 import {
   BillingSource,
@@ -9,6 +9,7 @@ import {
 } from './billing.mjs';
 import { readClaudeAccount, readClaudeAuthSignals } from './claude-account.mjs';
 import { oauthTokenEnv } from './claude-settings-env.mjs';
+import { readUsageUtilization } from './usage-utilization.mjs';
 
 // v2 adds detectedVia (provenance of the plan tuple) and accountAnchor (identity for
 // account-switch detection). v3 adds accountEmail (the vendor email stored alongside accountUuid
@@ -134,16 +135,14 @@ export function isFreshCliCapture(config, now = Date.now(), freshMs = STALE_MS) 
   return now - capturedAt <= freshMs && capturedAt <= now;
 }
 
-// Official statusline docs: the `rate_limits` payload "appears only for Claude.ai subscribers
-// (Pro/Max)" — so a recent observation recorded by the status-line wrapper is positive
-// subscription-source evidence (source only, never a plan).
-export function hasRecentStatuslineObservation(now = Date.now(), deps = {}) {
-  const read = deps.readJson == null ? readJson : deps.readJson;
-  let state = null;
-  try { state = read(statuslineUsageFile()); } catch { state = null; }
-  const at = Date.parse(state == null || state.lastRecordedAt == null ? '' : state.lastRecordedAt);
-  if (Number.isNaN(at)) return false;
-  return now - at <= STALE_MS && at <= now;
+// The plan-usage endpoint answers only a Claude.ai subscription sign-in, so a recent reading is
+// positive subscription-source evidence (source only, never a plan).
+export function hasRecentUsageReading(now = Date.now(), deps = {}) {
+  const read = deps.readUsageUtilization == null ? readUsageUtilization : deps.readUsageUtilization;
+  const env = deps.env == null ? process.env : deps.env;
+  const reading = read({ env });
+  if (reading == null) return false;
+  return now - reading.fetchedAtMs <= STALE_MS && reading.fetchedAtMs <= now;
 }
 
 // The single source-of-truth resolution, shared by the session-start hook and every checkpoint so
@@ -164,16 +163,14 @@ export function resolveSource(config, env = oauthTokenEnv(process.env), deps = {
   const fromDisk = resolveBillingSource(env, account, signals);
   if (fromDisk !== BillingSource.UNKNOWN) return fromDisk;
   // Cheap file evidence for the surfaces that never write oauthAccount (VS Code extension GUI
-  // login, desktop SSO, setup-token): a fresh CLI-observed capture, then a recent status-line
-  // rate-limit observation. Both stay file-read-only — this runs on the checkpoint hot path.
+  // login, desktop SSO, setup-token): a fresh CLI-observed capture, then a recent plan-usage
+  // reading. Both stay file-read-only — this runs on the checkpoint hot path.
   // A custom gateway still resolves UNKNOWN: what the route bills stays the user's question, and
   // this evidence must not answer it for them.
   if (!hasCustomGateway(env)) {
     if (isFreshCliCapture(config, now)) return BillingSource.SUBSCRIPTION;
-    const hasObservation = deps.hasStatuslineObservation == null
-      ? hasRecentStatuslineObservation
-      : deps.hasStatuslineObservation;
-    try { if (hasObservation(now)) return BillingSource.SUBSCRIPTION; } catch { /* best-effort */ }
+    const hasReading = deps.hasUsageReading == null ? hasRecentUsageReading : deps.hasUsageReading;
+    try { if (hasReading(now, { env })) return BillingSource.SUBSCRIPTION; } catch { /* best-effort */ }
   }
   // Weakest evidence, deliberately last: what the user told /beezi:login. It is the only thing
   // that works on a machine exposing no observable signal at all, which is why the nudge points
