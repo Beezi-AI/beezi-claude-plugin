@@ -1,6 +1,6 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { configFolderKey, readClaudeAccount as _readClaudeAccount } from './claude-account.mjs';
+import { configFolderKey, isOtherAccount, readClaudeAccount as _readClaudeAccount } from './claude-account.mjs';
 import { claimUsageSlot, recordUsageOutcome, usageSlotOpen } from './usage-throttle.mjs';
 import { normalizeUsageResponse, saveUsageUtilization as _saveUsageUtilization, UsageOutcome } from './usage-utilization.mjs';
 
@@ -25,10 +25,10 @@ const PROBE_ENTRYPOINTS = ['', 'cli', 'claude-vscode'];
 const PROBE_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'usage-probe.mjs');
 
 // Reads plan usage from Anthropic at most once per slot per Claude config folder, saves it as
-// Beezi's last reading (a setup-token probe reading is not saved) and outboxes it for the upload
-// worker. Best-effort by construction: every stop returns a reason and never throws, so a hook
-// wrapping this can never delay or break a turn.
-// deps.detachedProbe: the setup-token probe process, started after the hook already claimed the slot.
+// Beezi's last reading (a setup-token reading or another account's desktop reading is not saved)
+// and outboxes it for the upload worker. Best-effort by construction: every stop returns a reason
+// and never throws, so a hook wrapping this can never delay or break a turn.
+// deps.detachedProbe: the probe process for a setup token or another account's desktop sign-in, started after the hook already claimed the slot.
 export async function pingUsageSnapshot(deps = {}) {
   const env = deps.env == null ? process.env : deps.env;
   const now = deps.now == null ? () => new Date() : deps.now;
@@ -124,6 +124,11 @@ const orNull = (value) => (value == null ? null : value);
 const sameUuid = (account, uuid) => account != null && typeof account.accountUuid === 'string'
   && account.accountUuid.toLowerCase() === String(uuid).toLowerCase();
 
+// deps[name], else the process-env-token export of that name, imported only when asked for.
+async function processEnvSeam(name, deps) {
+  return deps[name] == null ? (await import('./process-env-token.mjs'))[name] : deps[name];
+}
+
 async function callUsage(fetchClaudeUsage, opts) {
   try { return await fetchClaudeUsage(opts); } catch { return { outcome: UsageOutcome.UNAVAILABLE }; }
 }
@@ -186,7 +191,7 @@ function readingIdentity(account, billing, normalizePlan) {
   };
 }
 
-// The hook's side of a setup-token reading: start the probe process with only the session id.
+// The hook's side of a probe reading (setup token or another account's desktop sign-in): start the probe process with only the session id.
 async function startProbe(sessionId, deps) {
   const spawnDetached = deps.spawnDetached == null ? (await import('./background-spawn.mjs')).spawnDetached : deps.spawnDetached;
   const started = spawnDetached(PROBE_SCRIPT, {}, sessionId == null ? [] : [sessionId]);
@@ -211,6 +216,40 @@ async function probeReading(token, env, nowMs, deps) {
     writeJsonSecure(usageProbeReadingFile(configFolderKey(env)), { version: 1, ...reading });
   } catch { /* the Debug screen's copy only */ }
   return { outcome: UsageOutcome.RECORDED, reading };
+}
+
+// A desktop session signed in as another account than the folder's, with its sign-in read. The hook
+// makes the usage call with that sign-in; refused for its scope, it starts the detached run, which
+// takes one `claude -p` probe on it. The reading names the desktop account and is not saved as the
+// folder's reading.
+async function desktopReading(account, signIn, ctx, deps) {
+  const { env, now, nowMs, sessionId, fetchClaudeUsage, fetchOk, normalizePlan } = ctx;
+  if (!sameUuid(account, signIn.accountUuid)) return { outcome: UsageOutcome.ACCOUNT_CHANGED, desktop: UsageOutcome.ACCOUNT_CHANGED };
+  let result;
+  let note;
+  if (deps.detachedProbe === true) {
+    const probeModule = await import('./claude-usage-probe.mjs');
+    const probeClaudeUsage = deps.probeClaudeUsage == null ? probeModule.probeClaudeUsage : deps.probeClaudeUsage;
+    result = await probeClaudeUsage({ token: signIn.token, env });
+    note = 'probe';
+    if (result.outcome !== probeModule.PROBE_OK) return { ...result, desktop: note };
+  } else {
+    result = await callUsage(fetchClaudeUsage, { env, now, token: signIn.token });
+    if (result.outcome === UsageOutcome.MISSING_SCOPE) return startProbe(sessionId, deps);
+    note = result.outcome;
+    if (result.outcome !== fetchOk) return { ...result, desktop: note };
+  }
+  const identity = {
+    email: account.email,
+    organizationUuid: account.organizationUuid,
+    organizationName: null,
+    subscriptionType: account.subscriptionType,
+    rateLimitTier: account.rateLimitTier,
+    subscriptionPlan: normalizePlan(account.subscriptionType, account.rateLimitTier),
+  };
+  const reading = normalizeUsageResponse(result.body, { accountUuid: account.accountUuid, fetchedAtMs: nowMs, identity });
+  if (reading == null) return { outcome: UsageOutcome.NO_DATA, status: result.status, desktop: note };
+  return { outcome: UsageOutcome.RECORDED, reading, desktop: note };
 }
 
 // Steps 5–8 of one attempt: billing, setup token, the call, the reading. -> { outcome, status?, retryAfterMs?, reading? }
@@ -244,18 +283,27 @@ async function fetchReading(env, now, deps, sessionId) {
     if (deps.detachedProbe !== true) return startProbe(sessionId, deps);
     return probeReading(probeEnv.CLAUDE_CODE_OAUTH_TOKEN.trim(), env, nowMs, deps);
   }
-  // The detached run exists only for a setup token, so it never reads the stored sign-in.
+  const ownAccount = () => readClaudeAccount({ env, homedir: deps.homedir, ownFolderOnly: true });
+  const before = ownAccount();
+  // The desktop sign-in is read at most once per attempt; undefined until then.
+  let signIn;
+  const readSignIn = async () => {
+    if (signIn === undefined) signIn = (await processEnvSeam('desktopSignIn', deps))(env);
+    return signIn;
+  };
+  // The desktop app signed in as another account than the folder's, with a readable sign-in: only that sign-in reads its usage.
+  const session = desktop ? (await processEnvSeam('desktopSession', deps))(env) : null;
+  if (session != null && isOtherAccount(session, before) && await readSignIn() != null) {
+    return desktopReading(session, signIn, { env, now, nowMs, sessionId, fetchClaudeUsage, fetchOk: usageApi.FETCH_OK, normalizePlan }, deps);
+  }
+  // The detached run exists only for a setup token or a readable desktop sign-in of another account, so it never reads the stored sign-in.
   if (deps.detachedProbe === true) return { outcome: UsageOutcome.SETUP_TOKEN };
 
   // The reading is stamped with the session folder's account; a desktop sign-in is used only when it names that account.
-  const ownAccount = () => readClaudeAccount({ env, homedir: deps.homedir, ownFolderOnly: true });
-  const before = ownAccount();
   let result = await callUsage(fetchClaudeUsage, { env, now });
   let desktopNote;
   if (desktop && DESKTOP_FALLBACK_OUTCOMES.includes(result.outcome)) {
-    const desktopSignIn = deps.desktopSignIn == null ? (await import('./process-env-token.mjs')).desktopSignIn : deps.desktopSignIn;
-    const signIn = desktopSignIn(env);
-    if (signIn == null) return { ...result, desktop: 'none' };
+    if (await readSignIn() == null) return { ...result, desktop: 'none' };
     if (!sameUuid(before, signIn.accountUuid)) return { outcome: UsageOutcome.ACCOUNT_CHANGED, desktop: UsageOutcome.ACCOUNT_CHANGED };
     const retry = await callUsage(fetchClaudeUsage, { env, now, token: signIn.token });
     if (retry.outcome !== usageApi.FETCH_OK) return { ...result, desktop: retry.outcome };

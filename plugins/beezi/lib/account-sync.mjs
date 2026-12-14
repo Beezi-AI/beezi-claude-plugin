@@ -6,6 +6,8 @@ import { readJson, writeJsonSecure } from './fs-store.mjs';
 import { accountSyncStateFile } from './paths.mjs';
 import { hasCustomGateway } from './billing.mjs';
 import { readBillingConfig as _readBillingConfig } from './billing-config.mjs';
+import { isOtherAccount } from './claude-account.mjs';
+import { desktopSession as _desktopSession } from './process-env-token.mjs';
 import { keyFingerprint, hasKeyIdentity } from './oauth-identity.mjs';
 import { oauthTokenEnv } from './claude-settings-env.mjs';
 import { anonymizationFor, hasKind, kindsOf } from './anonymization.mjs';
@@ -92,8 +94,8 @@ function label(value) {
   return s ? s : null;
 }
 
-// The check-in body, built from the ALREADY-reconciled billing config — this never spawns the
-// Claude CLI or re-reads ~/.claude.json, so it stays free on the session-start hot path.
+// The check-in body, built from the ALREADY-reconciled billing config and the verified `desktop`:
+// it never spawns the Claude CLI or re-reads ~/.claude.json (syncAccountIfNeeded reads the desktop's claude process).
 //
 // Identity: the stored accountUuid and accountEmail always identify, and go together whenever
 // both are known — the server can only merge an email-provisional account row into the canonical
@@ -111,7 +113,10 @@ function label(value) {
 //
 // Every field is optional by contract: unknown is first-class, and a machine that can prove
 // nothing simply reports nothing.
-export function buildAccountSyncPayload({ config = null, env = process.env } = {}) {
+//
+// A verified desktop session (`desktop`, from desktopSession) signed in as another account than the
+// stored one checks in the desktop app's own account and plan instead.
+export function buildAccountSyncPayload({ config = null, env = process.env, desktop = null } = {}) {
   const anchor = config == null || config.accountAnchor == null ? null : config.accountAnchor;
   const anchorSource = anchor == null ? null : anchor.source;
   const anchorValue = anchor == null ? null : label(anchor.value);
@@ -127,6 +132,10 @@ export function buildAccountSyncPayload({ config = null, env = process.env } = {
     const accountUuid = storedUuid != null
       ? storedUuid
       : (anchorSource === 'account_uuid' ? anchorValue : null);
+    const organizationUuid = config == null ? null : label(config.organizationUuid);
+    if (desktop != null && isOtherAccount(desktop, { accountUuid, organizationUuid })) {
+      return desktopPayload(desktop, collectKeys(env));
+    }
     if (accountUuid != null) payload.accountUuid = accountUuid;
     const storedEmail = config == null ? null : label(config.accountEmail);
     const email = storedEmail != null ? storedEmail : (anchorSource === 'email' ? anchorValue : null);
@@ -134,7 +143,6 @@ export function buildAccountSyncPayload({ config = null, env = process.env } = {
     // WHICH subscription of the login: a personal plan and a company org share the uuid and the
     // email, so without it the server merges both into one account. Part of the identity, so it is
     // suppressed with it, and part of the hash, so an org switch re-syncs.
-    const organizationUuid = config == null ? null : label(config.organizationUuid);
     if (organizationUuid != null) {
       payload.organizationUuid = organizationUuid;
       const organizationName = label(config.organizationName);
@@ -146,6 +154,16 @@ export function buildAccountSyncPayload({ config = null, env = process.env } = {
   const rateLimitTier = config == null ? null : label(config.rateLimitTier);
   if (rateLimitTier != null) payload.rateLimitTier = rateLimitTier;
   const keys = collectKeys(env);
+  if (keys.length > 0) payload.keys = keys;
+  return payload;
+}
+
+function desktopPayload(desktop, keys) {
+  const payload = { accountUuid: desktop.accountUuid };
+  if (desktop.email != null) payload.email = desktop.email;
+  if (desktop.organizationUuid != null) payload.organizationUuid = desktop.organizationUuid;
+  if (desktop.subscriptionType != null) payload.subscriptionType = desktop.subscriptionType;
+  if (desktop.rateLimitTier != null) payload.rateLimitTier = desktop.rateLimitTier;
   if (keys.length > 0) payload.keys = keys;
   return payload;
 }
@@ -218,7 +236,8 @@ export async function syncAccountIfNeeded(session, options = {}, deps = {}) {
     const block = anonymizationFor(session, session.tenantId);
     const anonymized = hasKind(block, AnonKind.ACCOUNTS);
     if (anonymized && block.key == null) return { synced: false, reason: 'anonymization-key-missing' };
-    const built = buildAccountSyncPayload({ config, env });
+    const readDesktop = deps.desktopSession == null ? _desktopSession : deps.desktopSession;
+    const built = buildAccountSyncPayload({ config, env, desktop: readDesktop(env) });
     const payload = anonymized ? anonymizeAccountSync(built, block.key, kindsOf(block)) : built;
     if (isEmptyPayload(payload)) return { synced: false, reason: 'nothing-known' };
 

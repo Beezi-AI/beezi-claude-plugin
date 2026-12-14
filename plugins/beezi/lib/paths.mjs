@@ -298,6 +298,11 @@ export function usageFetchStateFile(configKey) {
   return path.join(stateDir(), `usage-fetch-${configKey}.json`);
 }
 
+// What the desktop app's claude process said on Windows, per pid. No extension: transcript.mjs reads every `.json` in state/ as a session.
+export function desktopSessionFile() {
+  return path.join(stateDir(), 'desktop-session');
+}
+
 // The background uploader's run record: { version, state, pid, startedAt, lastRunAt, retryAfterAt,
 // attemptedAt, outcome }. Root-level, one per Beezi home: the spawn gate and the worker share it,
 // and pruneStale() must never sweep it, or a stalled run's retry backoff would vanish with it.

@@ -1,3 +1,4 @@
+import { isOtherAccount } from './claude-account.mjs';
 import { resolveKeyFingerprint, isKeyScoped } from './oauth-identity.mjs';
 
 // SERVER FLOOR: the session report needs account_org_uuid/account_org_name on POST
@@ -11,7 +12,8 @@ import { resolveKeyFingerprint, isKeyScoped } from './oauth-identity.mjs';
 // organization), then the reported email through the caller's own account links, then the
 // setup-token fingerprint. A usage snapshot carries the identity stored on its own reading instead.
 //
-// THE LIVE LOGIN FIRST, when it names an account. `~/.claude.json`'s oauthAccount, read live (and
+// A VERIFIED DESKTOP SESSION signed in as another account answers first, then THE LIVE LOGIN,
+// when it names an account. `~/.claude.json`'s oauthAccount, read live (and
 // honouring CLAUDE_CONFIG_DIR), is the login THIS session runs under. `~/.beezi/billing.json` is
 // machine-wide and rewritten by whichever session started last: after an account switch it names
 // the new account while an older session is still working under the previous one, and stamping
@@ -19,8 +21,8 @@ import { resolveKeyFingerprint, isKeyScoped } from './oauth-identity.mjs';
 // sharpest case — a personal plan and a company org share one login's uuid and email, and only
 // oauthAccount's organizationUuid tells them apart.
 //
-// EXCEPT on a record that belongs to a setup key, where billing.json stays the source of truth and
-// its nulls stay answers. A machine authenticating with a setup token has a ~/.claude.json
+// EXCEPT on a record that belongs to a setup key, where billing.json answers (after the desktop
+// session) and its nulls stay answers. A machine authenticating with a setup token has a ~/.claude.json
 // describing whoever logged in interactively last, and the token can be invisible to every env
 // tier (a shell export on Windows), so the fingerprint branch below never fires. The RECORD
 // still knows: isKeyScoped (a stored fingerprint or an `oauth_key` anchor) or a plan the CLI
@@ -65,7 +67,7 @@ function billingEmail(billingConfig) {
 // ~/.claude.json's top-level userID under source 'user_id' — an opaque local hash that identifies
 // nothing server-side, so sending it as an account uuid would be a claim about an account that
 // cannot exist.
-function billingUuid(billingConfig) {
+export function billingUuid(billingConfig) {
   if (billingConfig.accountUuid) return billingConfig.accountUuid;
   const anchor = billingConfig.accountAnchor;
   if (anchor != null && anchor.source === 'account_uuid' && anchor.value != null) return anchor.value;
@@ -101,7 +103,11 @@ function liveIdentity(claudeAccount, billingConfig) {
 // keeps its pair consistent — the reconcile writes both together and its switch detection compares
 // both — and when it answers, the live organization stays off the wire: next to a uuid the live
 // login did not supply, it would name a subscription of some other record.
-function resolveIdentity(claudeAccount, billingConfig) {
+function resolveIdentity(claudeAccount, billingConfig, desktop) {
+  // The verified desktop session signed in as another account than the folder's login answers whole.
+  if (desktop != null && isOtherAccount(desktop, claudeAccount)) {
+    return { uuid: desktop.accountUuid, email: desktop.email, orgUuid: desktop.organizationUuid, orgName: null };
+  }
   const liveUuid = claudeAccount != null && claudeAccount.accountUuid ? claudeAccount.accountUuid : null;
   if (liveUuid != null && !recordOwnsIdentity(billingConfig)) {
     return liveIdentity(claudeAccount, billingConfig);
@@ -128,12 +134,14 @@ function resolveIdentity(claudeAccount, billingConfig) {
 // identity next to a live fingerprint does not add a second opinion; the stale one wins. The
 // server's cli_agent_account resolution reaches the account from the credential row instead, which
 // is how a key with a resolved plan but no uuid and no email still attributes correctly.
-export function buildIdentityStamp(claudeAccount, billingConfig, env) {
+//
+// `desktop` is desktopSession's verified answer (lib/process-env-token.mjs), or null.
+export function buildIdentityStamp(claudeAccount, billingConfig, env, desktop = null) {
   const fingerprint = resolveKeyFingerprint(billingConfig, env);
   const stamp = {};
 
   if (fingerprint == null) {
-    const identity = resolveIdentity(claudeAccount, billingConfig);
+    const identity = resolveIdentity(claudeAccount, billingConfig, desktop);
     if (identity.uuid) stamp.account_uuid = identity.uuid;
     if (identity.email != null) stamp.account_email = identity.email;
     if (identity.orgUuid != null) stamp.account_org_uuid = identity.orgUuid;

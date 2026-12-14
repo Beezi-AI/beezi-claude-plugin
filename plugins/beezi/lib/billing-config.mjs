@@ -6,9 +6,11 @@ import {
   resolveBillingSource,
   detectThirdPartyProvider,
   hasCustomGateway,
+  normalizePlan,
 } from './billing.mjs';
-import { readClaudeAccount, readClaudeAuthSignals } from './claude-account.mjs';
+import { isOtherAccount, readClaudeAccount, readClaudeAuthSignals } from './claude-account.mjs';
 import { oauthTokenEnv } from './claude-settings-env.mjs';
+import { billingUuid } from './identity-stamp.mjs';
 import { readUsageUtilization } from './usage-utilization.mjs';
 
 // v2 adds detectedVia (provenance of the plan tuple) and accountAnchor (identity for
@@ -187,11 +189,27 @@ export function resolveSource(config, env = oauthTokenEnv(process.env), deps = {
   return BillingSource.UNKNOWN;
 }
 
+// A verified desktop session (desktopSession) signed in as another account than billing.json's reports the plan it started under, or none.
+function planReportFields(source, config, desktop) {
+  const billingAccount = config == null
+    ? null
+    : { accountUuid: billingUuid(config), organizationUuid: config.organizationUuid };
+  if (source !== BillingSource.SUBSCRIPTION || desktop == null || !isOtherAccount(desktop, billingAccount)) {
+    return subscriptionReportFields(source, config);
+  }
+  if (desktop.subscriptionType == null && desktop.rateLimitTier == null) return {};
+  return {
+    subscription_type: desktop.subscriptionType,
+    rate_limit_tier: desktop.rateLimitTier,
+    subscription_plan: normalizePlan(desktop.subscriptionType, desktop.rateLimitTier),
+  };
+}
+
 export function resolveBilling(config, env = oauthTokenEnv(process.env), deps = {}) {
   const source = resolveSource(config, env, deps);
   return {
     billing_source: source,
-    ...subscriptionReportFields(source, config),
+    ...planReportFields(source, config, deps.desktop == null ? null : deps.desktop),
     ...thirdPartyReportFields(source, env),
   };
 }

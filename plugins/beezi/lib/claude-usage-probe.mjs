@@ -5,7 +5,7 @@ import { spawn } from 'child_process';
 import { usageProbeCwd } from './paths.mjs';
 import { UsageOutcome } from './usage-utilization.mjs';
 
-// Plan usage for a session on a setup token: one headless Haiku call run with that token, whose
+// Plan usage for a session on a setup token or a desktop sign-in: one headless Haiku call run with that token, whose
 // rate_limit_event carries the token account's live windows. The token reaches the child only
 // through its environment, never its arguments.
 

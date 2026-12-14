@@ -203,3 +203,28 @@ function trimmedString(value) {
   const s = value.trim();
   return s ? s : null;
 }
+
+const DESKTOP_ENTRYPOINT = 'claude-desktop';
+
+// The Claude account the desktop app started this session under, from the variables it hands every
+// child process. -> { accountUuid, email, organizationUuid }, or null outside the desktop app.
+export function desktopAccount(env) {
+  if (env == null || env.CLAUDE_CODE_ENTRYPOINT !== DESKTOP_ENTRYPOINT) return null;
+  const accountUuid = trimmedString(env.CLAUDE_CODE_ACCOUNT_UUID);
+  if (accountUuid == null) return null;
+  return {
+    accountUuid,
+    email: trimmedString(env.CLAUDE_CODE_USER_EMAIL),
+    organizationUuid: trimmedString(env.CLAUDE_CODE_ORGANIZATION_UUID),
+  };
+}
+
+const sameText = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+// Whether `account` ({ accountUuid, organizationUuid }) is another sign-in than the desktop app's:
+// another account, or another organization of the same one. An unstated organization never differs.
+export function isOtherAccount(desktop, account) {
+  if (account == null || !account.accountUuid || !sameText(account.accountUuid, desktop.accountUuid)) return true;
+  if (!account.organizationUuid || !desktop.organizationUuid) return false;
+  return !sameText(account.organizationUuid, desktop.organizationUuid);
+}

@@ -431,6 +431,7 @@ export async function runSessionStart(input, deps = {}) {
   // Tell the portal which Claude account and credentials this machine is on. Fire-and-forget: the
   // hook must not wait on it, and it never throws. The steady state (unchanged payload, synced
   // within the week) reads one file and sends nothing, so this costs nothing on a normal start.
+  // On Windows a desktop session signed in as another account runs one PowerShell read per claude process first.
   // A reconcile that switched accounts or captured fresh identity forces the send — that is the
   // only moment the portal can learn about an account switch.
   const syncAccount = deps.syncAccount == null ? _syncAccountIfNeeded : deps.syncAccount;

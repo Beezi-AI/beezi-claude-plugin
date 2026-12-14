@@ -37,7 +37,8 @@ import { loadRepoMap, saveRepoMap, upsertRoot, knownOrigin, originFromGitConfig 
 import { claudeMdLines } from './claude-md.mjs';
 import { allowsLiveFor, isLiveTrackingAllowed, isTenantDark, markTenantDark, markTrackingDisabled, readTrackingState } from './tracking.mjs';
 import { readUsageUtilization as _readUsageUtilization } from './usage-utilization.mjs';
-import { readClaudeAccount as _readClaudeAccount } from './claude-account.mjs';
+import { isOtherAccount, readClaudeAccount as _readClaudeAccount } from './claude-account.mjs';
+import { desktopSession as _desktopSession } from './process-env-token.mjs';
 import { buildIdentityStamp, recordOwnsIdentity } from './identity-stamp.mjs';
 import { hasOauthTokenIdentity } from './oauth-identity.mjs';
 import { oauthTokenEnvWithOsProbe } from './claude-settings-env.mjs';
@@ -570,10 +571,10 @@ async function checkpointBody(input, deps, options, gate) {
       billingConfig = recorded;
     }
   }
-  // Resolved HERE, above resolveBilling, and used for the identity stamp below too: both readings
+  // Resolved HERE, once, for both resolveBilling and the identity stamp below: both readings
   // must come from ONE env. resolveBilling's `env` parameter defaults to oauthTokenEnv(process.env),
   // so omitting it silently computed a SECOND, un-probed env — the source could then disagree with
-  // the fingerprint stamped ten lines further down. Passing it explicitly closes that.
+  // the fingerprint stamped further down. Passing it explicitly closes that.
   //
   // Why the probing variant: Claude Code 2.1.251 deletes CLAUDE_CODE_OAUTH_TOKEN from every child
   // environment it builds, so a hook never inherits it however the user set it — process.env alone
@@ -618,7 +619,9 @@ async function checkpointBody(input, deps, options, gate) {
       processEnvOauthToken: deps.processEnvOauthToken,
     })
     : deps.env;
-  const billingFields = resolveBilling(billingConfig, env);
+  // The verified desktop session, on live runs only: an import stamps past transcripts, not this process's session.
+  const readDesktop = deps.desktopSession == null ? _desktopSession : deps.desktopSession;
+  const desktop = options.persistState === false ? null : readDesktop(env);
 
   // Subscription-usage stamp: account-level utilization correlated onto every payload of this
   // checkpoint. Keys are omitted (not null) when unknown. usage_account_uuid is the reading's own
@@ -634,6 +637,11 @@ async function checkpointBody(input, deps, options, gate) {
   if (!keyInForce) {
     try { utilization = readUtilization(); } catch { utilization = null; }
   }
+  // A desktop session signed in as another account than the reading's carries no usage stamp.
+  if (utilization != null && desktop != null && isOtherAccount(desktop, {
+    accountUuid: utilization.accountUuid,
+    organizationUuid: utilization.identity == null ? null : utilization.identity.organizationUuid,
+  })) utilization = null;
   let claudeAccount = null;
   try { claudeAccount = readAccount(); } catch { claudeAccount = null; }
   // Identity stamp: which vendor account this session runs under, in every shape it can prove —
@@ -644,12 +652,19 @@ async function checkpointBody(input, deps, options, gate) {
   //
   // Built by lib/identity-stamp.mjs. Only the session report sends it: a usage snapshot carries
   // the identity stored on its own reading.
-  // `env` was resolved above the billing block so both readings share one answer — see there.
+  // `env` was resolved above so the identity and resolveBilling share one answer — see there.
   const sessionIdentity = resolveSessionIdentity(
     state,
-    buildIdentityStamp(claudeAccount, billingConfig, env),
+    buildIdentityStamp(claudeAccount, billingConfig, env, desktop),
     options.persistState === false,
   );
+  // The desktop plan rides only on a session whose stamped identity is the desktop account.
+  const stamped = sessionIdentity.identity;
+  const planDesktop = desktop != null
+    && !isOtherAccount(desktop, { accountUuid: stamped.account_uuid, organizationUuid: stamped.account_org_uuid })
+    ? desktop
+    : null;
+  const billingFields = resolveBilling(billingConfig, env, { desktop: planDesktop });
   const usageStamp = {
     ...sessionIdentity.identity,
     ...(utilization

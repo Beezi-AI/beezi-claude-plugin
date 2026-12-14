@@ -1,5 +1,14 @@
 # Beezi plugin release notes
 
+## 0.46.14 (2026-12-14) — Desktop app sessions under the desktop app's account
+
+### Fixed
+- **Desktop app sessions under the right Claude account** — when the Claude desktop app is signed in to a different Claude account than the `claude` terminal command, Beezi reported the app's sessions under the terminal's account. Sessions you start in the desktop app are now reported under the account and organization the app is signed in to.
+- **The right plan** — those sessions now carry the desktop account's plan, not the terminal account's.
+- **Beezi learns the account when a session starts** — a desktop session now tells Beezi which Claude account the app uses, so its sessions show under the right subscription.
+- **Plan limits with the app's own sign-in** — for these sessions Beezi reads the desktop account's 5-hour and weekly limits with the desktop app's own sign-in. When that sign-in is not allowed to ask Anthropic for usage directly, Beezi reads the limits with one short `claude` run instead. On Windows Beezi reads the plan and the sign-in from the desktop app's own process; if security software blocks that read, the session keeps the right account and is sent without a plan or limits.
+- **Earlier sessions stay where they are** — sessions already sent keep the account they were reported under.
+
 ## 0.46.13 (2026-12-14) — Options from your Beezi account
 
 ### Improved
